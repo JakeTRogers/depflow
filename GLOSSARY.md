@@ -39,7 +39,7 @@ A Dependabot PR that updates a package with an open Dependabot alert in the same
 _Avoid_: security fix, vulnerability PR
 
 **Dependency type**:
-How the manifest declares the dependency a PR updates, as Dependabot reports it: production, development, or indirect.
+How the manifest declares the dependency a PR updates, as Dependabot reports it in the PR's first commit: production, development, or indirect; unknown when that report is missing or unreadable. A grouped update is development only when every dependency in it is.
 _Avoid_: dependency scope, dependency group
 
 **Development dependency**:
@@ -47,25 +47,21 @@ A dependency whose manifest declares it for development only, such as an npm `de
 _Avoid_: dev dependency (ambiguous with the developer-tooling hint), dev dep
 
 **Keyword hint**:
-A keyword match on the lead dependency's name that marks a PR with a developer-tooling hint or an infra-sensitive hint. It is a heuristic, not an assessment.
+A keyword match on the lead dependency's name that marks a PR with a developer-tooling hint. It is a heuristic, not an assessment, and the fallback for ecosystems whose dependency type never says development.
 _Avoid_: risk hint, risk score
 
 **Developer-tooling hint**:
-A keyword hint that the PR updates a build, lint, or test tool, so it should be merged before the PRs that tool validates.
+The mark that a PR updates a build, lint, or test tool, so it should be merged before the PRs that tool validates. A development dependency or a keyword hint sets it.
 _Avoid_: dev dependency, low-risk hint
 
-**Infra-sensitive hint**:
-A keyword hint that the PR updates a dependency tied to cloud, container, or deployment infrastructure, so it carries elevated risk.
-_Avoid_: infra risk, ops dependency
-
 **Classification**:
-Everything depflow infers about a PR: its ecosystem, dependencies, change kind, grouping, keyword hints, and security status.
+Everything depflow infers about a PR: its ecosystem, dependencies, change kind, grouping, dependency type, developer-tooling hint, and security status.
 _Avoid_: metadata, signals
 
 ### Planning
 
 **Bucket**:
-The processing stage that sets a PR's place in the plan. The ci and developer-tooling buckets run first so every later PR is validated against the updated pipeline; the rest run from lowest to highest risk: patch, minor, grouped, unknown, infra-sensitive, major. Risk outranks sequencing: a major, infra-sensitive, or grouped PR belongs to the riskiest of those buckets even when it is also a ci or developer-tooling update.
+The processing stage that sets a PR's place in the plan. The ci and developer-tooling buckets run first so every later PR is validated against the updated pipeline; the rest run from lowest to highest risk: patch, minor, grouped, unknown, major. Risk outranks sequencing: a major or grouped PR belongs to the riskiest of those buckets even when it is also a ci or developer-tooling update. The one exception is a grouped update of development dependencies only, which belongs to developer-tooling unless it contains a major bump.
 _Avoid_: tier, category, priority, risk level
 
 **Plan**:

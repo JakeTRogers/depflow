@@ -15,6 +15,7 @@ import (
 
 type prLister interface {
 	ListOpenPullRequests(ctx context.Context, repo string, limit int) ([]githubcli.PullRequest, error)
+	FirstCommitMessages(ctx context.Context, repo string, numbers []int) (map[int]string, error)
 }
 
 type prOperator interface {

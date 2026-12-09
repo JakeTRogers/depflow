@@ -30,18 +30,20 @@ type Classification struct {
 	DependencyName string
 	// Dependencies lists every package the PR updates: the title's dependency, or for a grouped
 	// update the packages in Dependabot's update list.
-	Dependencies            []string
-	PreviousVersion         string
-	NextVersion             string
-	ChangeKind              ChangeKind
-	ContainsMajorUpdate     bool
-	Grouped                 bool
-	Security                SecurityStatus
-	CI                      bool
-	DeveloperTooling        bool
-	InfrastructureSensitive bool
-	DevToolingKeywords      []string
-	InfraSensitiveKeywords  []string
+	Dependencies        []string
+	PreviousVersion     string
+	NextVersion         string
+	ChangeKind          ChangeKind
+	ContainsMajorUpdate bool
+	Grouped             bool
+	Security            SecurityStatus
+	CI                  bool
+	// DependencyType comes from the metadata block of the PR's first commit. A PR that updates
+	// several dependencies is development only when all of them are.
+	DependencyType DependencyType
+	// DeveloperTooling is set for a development dependency or a developer-tooling keyword match.
+	DeveloperTooling   bool
+	DevToolingKeywords []string
 }
 
 var (
@@ -96,30 +98,6 @@ var (
 		"tox",
 		"vitest",
 	}
-
-	infraSensitiveKeywords = []string{
-		"aks",
-		"ansible",
-		"aws",
-		"awscli",
-		"awssdk",
-		"azure",
-		"container",
-		"containerd",
-		"docker",
-		"eks",
-		"gcp",
-		"gke",
-		"google-cloud",
-		"helm",
-		"istio",
-		"k8s",
-		"kubernetes",
-		"oci",
-		"pulumi",
-		"terraform",
-		"terragrunt",
-	}
 )
 
 type semanticVersion struct {
@@ -133,7 +111,8 @@ type groupedTitleMatch struct {
 	leadDependency string
 }
 
-func isDependabotAuthor(login string) bool {
+// IsAuthor reports whether login is one of the GitHub logins Dependabot opens pull requests as.
+func IsAuthor(login string) bool {
 	normalized := strings.ToLower(strings.TrimSpace(login))
 	if normalized == "" {
 		return false
@@ -200,23 +179,29 @@ func classify(title, body, headRef string, labels []string) Classification {
 	}
 	signalText := dependencySignalText(title)
 	devMatches := matchKeywords(signalText, devToolingKeywords)
-	infraMatches := matchKeywords(signalText, infraSensitiveKeywords)
 
 	return Classification{
-		Ecosystem:               ecosystem,
-		DependencyName:          dependencyName,
-		Dependencies:            dependencies,
-		PreviousVersion:         previousVersion,
-		NextVersion:             nextVersion,
-		ChangeKind:              changeKind,
-		ContainsMajorUpdate:     containsMajorUpdate,
-		Grouped:                 grouped,
-		CI:                      ecosystem == "github-actions",
-		DeveloperTooling:        len(devMatches) > 0,
-		InfrastructureSensitive: len(infraMatches) > 0,
-		DevToolingKeywords:      devMatches,
-		InfraSensitiveKeywords:  infraMatches,
+		Ecosystem:           ecosystem,
+		DependencyName:      dependencyName,
+		Dependencies:        dependencies,
+		PreviousVersion:     previousVersion,
+		NextVersion:         nextVersion,
+		ChangeKind:          changeKind,
+		ContainsMajorUpdate: containsMajorUpdate,
+		Grouped:             grouped,
+		CI:                  ecosystem == "github-actions",
+		DependencyType:      DependencyUnknown,
+		DeveloperTooling:    len(devMatches) > 0,
+		DevToolingKeywords:  devMatches,
 	}
+}
+
+// withDependencyType records the dependency type read from the PR's commit metadata. A
+// development dependency is developer tooling whether or not its name matches a keyword.
+func (c Classification) withDependencyType(dependencyType DependencyType) Classification {
+	c.DependencyType = dependencyType
+	c.DeveloperTooling = len(c.DevToolingKeywords) > 0 || dependencyType == DependencyDevelopment
+	return c
 }
 
 func inferEcosystem(headRef, title string, labels []string) string {
@@ -368,8 +353,8 @@ func keywordTokens(text string) []string {
 }
 
 // matchKeywords returns the keywords whose segments appear consecutively among the segments of
-// signalText. Matching whole segments keeps "oci" from matching "social" and "tox" from matching
-// "toxiproxy", while multi-segment keywords such as "golangci-lint" still match.
+// signalText. Matching whole segments keeps "black" from matching "blackfriday" and "tox" from
+// matching "toxiproxy", while multi-segment keywords such as "golangci-lint" still match.
 func matchKeywords(signalText string, keywords []string) []string {
 	tokens := keywordTokens(signalText)
 	matches := make([]string, 0, len(keywords))

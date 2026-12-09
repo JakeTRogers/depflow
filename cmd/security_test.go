@@ -52,7 +52,7 @@ func TestSecuritySignalInOutputs(t *testing.T) {
 			name:       "details show signal and reason",
 			alerts:     axiosAlert(),
 			args:       []string{"plan", "--details"},
-			wantStdout: []string{"infra-sensitive=no security=high\n", "reason: minor update from 1.6.0 to 1.7.0; fixes a high-severity Dependabot alert\n", "infra-sensitive=no security=no\n"},
+			wantStdout: []string{"dev-tooling=no security=high\n", "reason: minor update from 1.6.0 to 1.7.0; fixes a high-severity Dependabot alert\n", "dev-tooling=no security=no\n"},
 		},
 		{
 			name:       "scan shows unknown when alerts are unreadable",

@@ -21,6 +21,26 @@ type fakeLister struct {
 	limit        int
 	limits       []int
 	respectLimit bool
+	// commitMessages answers FirstCommitMessages; commitCalls records the numbers each call asked for.
+	commitMessages map[int]string
+	commitErr      error
+	commitCalls    [][]int
+	commitRepos    []string
+}
+
+func (f *fakeLister) FirstCommitMessages(_ context.Context, repo string, numbers []int) (map[int]string, error) {
+	f.commitCalls = append(f.commitCalls, append([]int(nil), numbers...))
+	f.commitRepos = append(f.commitRepos, repo)
+	if f.commitErr != nil {
+		return nil, f.commitErr
+	}
+	messages := make(map[int]string, len(numbers))
+	for _, number := range numbers {
+		if message, ok := f.commitMessages[number]; ok {
+			messages[number] = message
+		}
+	}
+	return messages, nil
 }
 
 func (f *fakeLister) ListOpenPullRequests(_ context.Context, repo string, limit int) ([]githubcli.PullRequest, error) {
@@ -109,7 +129,7 @@ func TestScanCommandFiltersDependabotPRs(t *testing.T) {
 	if strings.Contains(stdout, "Feature work") {
 		t.Fatalf("scan output should not include non-Dependabot PRs: %q", stdout)
 	}
-	if !strings.Contains(stdout, "classification: ecosystem=go-modules change=minor grouped=no dev-tooling=yes infra-sensitive=no") {
+	if !strings.Contains(stdout, "classification: ecosystem=go-modules change=minor grouped=no type=unknown dev-tooling=yes") {
 		t.Fatalf("scan output missing classification details: %q", stdout)
 	}
 }
@@ -248,7 +268,7 @@ func TestPlanCommandOrdersPRs(t *testing.T) {
 	if strings.Contains(stdout, "Excluded by filters") {
 		t.Fatalf("plan output should not render excluded section when no major PRs exist: %q", stdout)
 	}
-	if !strings.Contains(stdout, "signals: ecosystem=npm-and-yarn change=unknown grouped=yes dev-tooling=no infra-sensitive=no") {
+	if !strings.Contains(stdout, "signals: ecosystem=npm-and-yarn change=unknown grouped=yes type=unknown dev-tooling=no") {
 		t.Fatalf("plan output missing grouped signal details: %q", stdout)
 	}
 	if !strings.Contains(stdout, "dependency: lodash (frontend group)") {
@@ -449,7 +469,7 @@ func TestScanCommandShowsGroupedDependencySummary(t *testing.T) {
 	if !strings.Contains(stdout, "dependency: lodash (frontend group)") {
 		t.Fatalf("scan output missing grouped dependency summary: %q", stdout)
 	}
-	if !strings.Contains(stdout, "classification: ecosystem=npm-and-yarn change=patch grouped=yes dev-tooling=no infra-sensitive=no") {
+	if !strings.Contains(stdout, "classification: ecosystem=npm-and-yarn change=patch grouped=yes type=unknown dev-tooling=no") {
 		t.Fatalf("scan output missing grouped classification details: %q", stdout)
 	}
 	if strings.Contains(stdout, "dependency: packages-a599cde353") {
@@ -483,7 +503,7 @@ func TestScanCommandShowsMajorForGroupedBodyMajorBump(t *testing.T) {
 	// This PR's title has no parseable "from X to Y" range (ChangeKind would otherwise report
 	// "unknown"), but its body contains a major version bump. scan must report change=major here
 	// since that's the same signal plan/execute use to bucket and exclude it as major by default.
-	if !strings.Contains(stdout, "classification: ecosystem=npm-and-yarn change=major grouped=yes dev-tooling=no infra-sensitive=no") {
+	if !strings.Contains(stdout, "classification: ecosystem=npm-and-yarn change=major grouped=yes type=unknown dev-tooling=no") {
 		t.Fatalf("scan output should report change=major for a grouped PR with a major bump in its body: %q", stdout)
 	}
 }
@@ -523,7 +543,7 @@ func TestScanCommandStillShowsMajorPRs(t *testing.T) {
 	if !strings.Contains(stdout, "#11 Bump github.com/pkg/errors from 0.9.1 to 1.0.0") {
 		t.Fatalf("scan output missing major PR: %q", stdout)
 	}
-	if !strings.Contains(stdout, "classification: ecosystem=go-modules change=major grouped=no dev-tooling=no infra-sensitive=no") {
+	if !strings.Contains(stdout, "classification: ecosystem=go-modules change=major grouped=no type=unknown dev-tooling=no") {
 		t.Fatalf("scan output missing major classification details: %q", stdout)
 	}
 }

@@ -95,6 +95,7 @@ type client struct {
 // Client provides the GitHub operations exposed by this package.
 type Client interface {
 	ListOpenPullRequests(ctx context.Context, repo string, limit int) ([]PullRequest, error)
+	FirstCommitMessages(ctx context.Context, repo string, numbers []int) (map[int]string, error)
 	ViewPullRequest(ctx context.Context, repo string, number int) (PRDetail, error)
 	ApprovePullRequest(ctx context.Context, repo string, number int) error
 	MergePullRequest(ctx context.Context, repo string, number int, admin bool, method, headSHA string) error

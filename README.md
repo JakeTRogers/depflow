@@ -28,7 +28,17 @@ PRs excluded by any filter are listed with their specific reason under an `Exclu
 
 ### scan
 
-Lists open Dependabot pull requests with metadata including classification signals: ecosystem, change kind, grouping, developer tooling, infrastructure sensitivity, and security.
+Lists open Dependabot pull requests with metadata including classification signals: ecosystem, change kind, grouping, dependency type, developer tooling, and security.
+
+### Dependency type and developer tooling
+
+depflow reads each PR's dependency type from the `updated-dependencies` block Dependabot writes into the PR's first commit message, and shows it as `type=production`, `type=development`, `type=indirect`, or `type=unknown` in `scan` and `plan --details`. A PR that updates several dependencies is `development` only when every one of them is a development dependency. A missing or unreadable block, or a commit message GitHub fails to return, gives `type=unknown`; keyword hints still apply.
+
+A PR gets the developer-tooling hint when it updates a development dependency or when the name of its dependency matches a developer-tooling keyword such as `eslint`, `pytest`, `ruff`, or `golangci-lint`. The keywords cover ecosystems where Dependabot reports every direct dependency as production: Go modules, GitHub Actions, pre-commit, and Docker. They come from the dependency name parsed from the PR title, or the lead dependency of a grouped update, and match whole name segments split on punctuation, so `@vitest/coverage-v8` matches `vitest` but `blackfriday` does not match `black`. Project paths, labels, group names, and other title text do not set the hint, and a name inferred only from a branch does not contribute keyword matches.
+
+For pip `requirements*.txt` files, Dependabot reports a dependency as development only when the file's path contains `dev` (for example `requirements-dev.txt`) and as production otherwise, so dependencies in a file such as `requirements-test.txt` are marked as tooling only by keywords.
+
+The hint is a heuristic, not a complete assessment of dependency risk, and applies to `scan`, `plan`, and `execute` alike.
 
 ### Security updates
 
@@ -38,11 +48,9 @@ The signal appears as `security=<severity>`, `security=no`, or `security=unknown
 
 Reading alerts requires access to them (repository admins and users granted security-alert access; fine-grained tokens need the Dependabot alerts read permission). Without it, every PR shows `security=unknown` and nothing else changes, except that `--security-only` fails rather than guessing.
 
-Developer-tooling and infrastructure-sensitive hints use keywords from the dependency name parsed from the PR title, or the lead dependency of a grouped update. Keywords match whole name segments split on punctuation, so `@aws-sdk/client-s3` matches `aws` but `drawsvg` does not. Project paths, labels, group names, and other title text do not set these hints. When the name can only be inferred from a branch, it is still displayed but does not contribute keyword hints. These are keyword heuristics, not a complete assessment of dependency risk, and apply to `scan`, `plan`, and `execute` alike.
-
 ### plan
 
-Shows deterministic classification and the preferred processing order. By default, `plan` excludes major version updates and drafts from the planned queue and lists them separately under `Excluded by filters` along with the reason each was excluded. Grouped updates are also treated as major when the update list in their PR body (Dependabot's `Updates ... from A to B` lines and `Package | From | To` table) contains a major version bump; versions mentioned in bundled release notes and changelogs are ignored. Included PRs are sorted into buckets — ci, developer-tooling, patch, minor, grouped, unknown, infra-sensitive, major. CI and developer-tooling updates go first so every later PR is validated against the updated pipeline; the remaining buckets run from lowest to highest risk. Risk outranks sequencing: a major, infra-sensitive, or grouped PR goes to the riskiest of those buckets even when it is also a CI or developer-tooling update, so a major GitHub Actions update is in `major`, not `ci`.
+Shows deterministic classification and the preferred processing order. By default, `plan` excludes major version updates and drafts from the planned queue and lists them separately under `Excluded by filters` along with the reason each was excluded. Grouped updates are also treated as major when the update list in their PR body (Dependabot's `Updates ... from A to B` lines and `Package | From | To` table) contains a major version bump; versions mentioned in bundled release notes and changelogs are ignored. Included PRs are sorted into buckets — ci, developer-tooling, patch, minor, grouped, unknown, major. CI and [developer-tooling](#dependency-type-and-developer-tooling) updates go first so every later PR is validated against the updated pipeline; the remaining buckets run from lowest to highest risk. Risk outranks sequencing: a major or grouped PR goes to the riskiest of those buckets even when it is also a CI or developer-tooling update, so a major GitHub Actions update is in `major`, not `ci`. One exception: a grouped update whose dependencies are all development dependencies goes to `developer-tooling`, unless it contains a major bump. The `--details` reason for a developer-tooling PR names what set the hint: `development dependency`, the matched keywords, or both.
 
 The default listing is a compact table with execution order, PR number, bucket, ecosystem, dependency, and change kind, plus a security column when any listed PR is a [security update](#security-updates). Every PR has its own row in processing order. Missing values appear as `unknown`; when no dependency name is available, the title is shown instead. Long identifiers are preserved rather than truncated.
 
@@ -201,7 +209,7 @@ skip #40 [major] Bump foo from 1.4.0 to 2.0.0  # change-kind "major" not in --ch
 - PRs held back only by the default `--change-kind` and draft filters, or cut by `--limit`, are listed as `skip` lines so you can include them. PRs removed by filters you pass explicitly (for example `--exclude-ecosystem npm-and-yarn` or `--change-kind patch`) are left out of the file.
 - Before anything is changed, every picked PR is checked against the currently open Dependabot PRs. Picks that aren't open Dependabot PRs (merged since the plan was written, or never from Dependabot) are reported under `Not processed` and skipped, so a stale or hand-edited plan can never merge anything else.
 - The `repo` line must match the target repository (`--repo`, or the one `gh` infers).
-- When running a plan, depflow warns if a PR's bucket has changed since the plan was written. A pick that has become `[major]` (for example, Dependabot moved it to a new major version) is not processed and is reported under `Not processed`; change its bucket to `[major]` in the plan file to include it anyway. A `pick` line with no bucket is not checked.
+- When running a plan, depflow warns if a PR's bucket has changed since the plan was written. A pick that has become `[major]` (for example, Dependabot moved it to a new major version) is not processed and is reported under `Not processed`; change its bucket to `[major]` in the plan file to include it anyway. A `pick` line with no bucket is not checked. Plan files written before the `infra-sensitive` bucket was retired still run; their `[infra-sensitive]` picks show this warning.
 - When running a saved plan, depflow also reports how many open Dependabot PRs the file doesn't list. Those PRs are left alone.
 - The editor is `$VISUAL`, then `$EDITOR`, then `vi` (`notepad` on Windows). Exiting the editor with an error aborts. If the edited plan can't be parsed, depflow keeps the file and prints its path so you can fix it and rerun with `--plan`.
 - `--edit` needs an interactive terminal. In scripts, use `plan -o` and `execute --plan`.
@@ -283,11 +291,11 @@ depflow completion fish | source
 ## Architecture
 
 - `cmd/` — Cobra command wiring (root, scan, plan, execute, version, discovery helpers)
-- `internal/dependabot/` — PR normalization (classify ecosystem, change kind, grouping, dev-tooling, infra-sensitive signals)
+- `internal/dependabot/` — PR normalization (classify ecosystem, change kind, grouping, dependency type, dev-tooling signals)
 - `internal/planner/` — Deterministic bucket-based ordering with tie-breaking by change kind, ecosystem, dependency name, title, and PR number
 - `internal/planfile/` — Renders and parses editable plan files (`pick`/`skip` lines) used by `plan -o`, `execute --edit`, and `execute --plan`
 - `internal/executor/` — Sequential PR processing loop with Operator interface (dependency injection), approval before merge, and polling helpers for CI checks, branch updates, and post-merge CI
-- `internal/githubcli/` — Thin `gh` CLI wrapper: list PRs, view PR details, approve, merge, comment, compare branches, list workflow runs
+- `internal/githubcli/` — Thin `gh` CLI wrapper: list PRs and their first commit messages, view PR details, approve, merge, comment, compare branches, list workflow runs
 - `internal/config/` — Viper-backed preferences with global and host-qualified repository scopes, validation, inheritance, and guarded YAML persistence
 - `internal/progress/` — mpb-based live progress tracker with verbosity-controlled slog logger
 - `internal/terminal/` — Strips terminal control bytes from untrusted GitHub-sourced strings before they reach the terminal

@@ -22,7 +22,7 @@ type PR struct {
 // Normalize converts a raw GitHub pull request into the normalized Dependabot shape.
 func Normalize(raw githubcli.PullRequest) (PR, bool) {
 	author := strings.TrimSpace(raw.Author.Login)
-	if !isDependabotAuthor(author) {
+	if !IsAuthor(author) {
 		return PR{}, false
 	}
 
@@ -49,6 +49,6 @@ func Normalize(raw githubcli.PullRequest) (PR, bool) {
 			raw.Body,
 			raw.HeadRefName,
 			labels,
-		),
+		).withDependencyType(parseDependencyType(raw.FirstCommitMessage)),
 	}, true
 }

@@ -9,7 +9,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 )
 
-func TestIsDependabotAuthor(t *testing.T) {
+func TestIsAuthor(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -32,8 +32,8 @@ func TestIsDependabotAuthor(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := isDependabotAuthor(test.login); got != test.want {
-				t.Fatalf("isDependabotAuthor(%q) = %t, want %t", test.login, got, test.want)
+			if got := IsAuthor(test.login); got != test.want {
+				t.Fatalf("IsAuthor(%q) = %t, want %t", test.login, got, test.want)
 			}
 		})
 	}
@@ -111,7 +111,7 @@ func TestClassifyMonorepoUpdatesIgnoreProjectPaths(t *testing.T) {
 			if !reflect.DeepEqual(got, baseline) {
 				t.Fatalf("classification = %+v, want shared baseline %+v", got, baseline)
 			}
-			if got.ChangeKind != ChangePatch || got.InfrastructureSensitive || got.DeveloperTooling {
+			if got.ChangeKind != ChangePatch || got.DeveloperTooling {
 				t.Fatalf("expected a plain patch update, got %+v", got)
 			}
 		})
@@ -126,7 +126,6 @@ func TestClassifyRiskUsesDependencyIdentity(t *testing.T) {
 		title   string
 		headRef string
 		labels  []string
-		infra   bool
 		tooling bool
 	}{
 		{
@@ -148,20 +147,14 @@ func TestClassifyRiskUsesDependencyIdentity(t *testing.T) {
 			title: "Bump lodash from 4.17.20 to 4.17.21 in the docker-eslint group",
 		},
 		{
-			name:    "genuine infrastructure dependency",
-			title:   "Bump docker/login-action from 3.0.0 to 3.0.1",
-			headRef: "dependabot/github_actions/docker/login-action-3.0.1",
-			infra:   true,
-		},
-		{
 			name:    "genuine tooling dependency",
 			title:   "Bump ESLint from 9.0.0 to 9.0.1",
 			tooling: true,
 		},
 		{
-			name:  "genuine grouped lead dependency",
-			title: "Bump docker/login-action in the ci group",
-			infra: true,
+			name:    "genuine grouped lead dependency",
+			title:   "Bump eslint in the ci group",
+			tooling: true,
 		},
 	}
 	for _, test := range tests {
@@ -169,30 +162,30 @@ func TestClassifyRiskUsesDependencyIdentity(t *testing.T) {
 			t.Parallel()
 
 			got := classify(test.title, "", test.headRef, test.labels)
-			if got.InfrastructureSensitive != test.infra || got.DeveloperTooling != test.tooling {
-				t.Fatalf("classification = %+v, want infra=%t tooling=%t", got, test.infra, test.tooling)
+			if got.DeveloperTooling != test.tooling {
+				t.Fatalf("classification = %+v, want tooling=%t", got, test.tooling)
 			}
 		})
 	}
 }
 
-func TestClassifyInfraSensitiveAndGroupedSignals(t *testing.T) {
+func TestClassifyCIAndGroupedUpdates(t *testing.T) {
 	t.Parallel()
 
-	infraClassification := classify(
+	ciClassification := classify(
 		"Bump docker/login-action from 2.1.0 to 3.0.0",
 		"",
 		"dependabot/github_actions/docker/login-action-3.0.0",
 		[]string{"dependencies"},
 	)
-	if !infraClassification.CI {
+	if !ciClassification.CI {
 		t.Fatal("CI = false, want true")
 	}
-	if !infraClassification.InfrastructureSensitive {
-		t.Fatal("InfrastructureSensitive = false, want true")
+	if ciClassification.DeveloperTooling {
+		t.Fatal("DeveloperTooling = true, want false")
 	}
-	if infraClassification.ChangeKind != ChangeMajor {
-		t.Fatalf("ChangeKind = %q, want %q", infraClassification.ChangeKind, ChangeMajor)
+	if ciClassification.ChangeKind != ChangeMajor {
+		t.Fatalf("ChangeKind = %q, want %q", ciClassification.ChangeKind, ChangeMajor)
 	}
 
 	groupedClassification := classify(
@@ -764,7 +757,6 @@ func TestClassifyKeywordsMatchWholeNameSegments(t *testing.T) {
 	tests := []struct {
 		dependency string
 		wantDev    []string
-		wantInfra  []string
 	}{
 		{dependency: "python-social-auth"},
 		{dependency: "velocity"},
@@ -772,13 +764,8 @@ func TestClassifyKeywordsMatchWholeNameSegments(t *testing.T) {
 		{dependency: "toxiproxy"},
 		{dependency: "org.testcontainers:testcontainers"},
 		{dependency: "blackfriday"},
-		{dependency: "@aws-sdk/client-s3", wantInfra: []string{"aws"}},
-		{dependency: "software.amazon.awssdk:s3", wantInfra: []string{"awssdk"}},
-		{dependency: "awscli", wantInfra: []string{"awscli"}},
-		{dependency: "github.com/containerd/containerd", wantInfra: []string{"containerd"}},
-		{dependency: "@google-cloud/storage", wantInfra: []string{"google-cloud"}},
-		{dependency: "k8s.io/client-go", wantInfra: []string{"k8s"}},
-		{dependency: "docker/build-push-action", wantInfra: []string{"docker"}},
+		{dependency: "@aws-sdk/client-s3"},
+		{dependency: "docker/build-push-action"},
 		{dependency: "github.com/golangci/golangci-lint", wantDev: []string{"golangci-lint"}},
 		{dependency: "@typescript-eslint/parser", wantDev: []string{"eslint"}},
 		{dependency: "pytest_asyncio", wantDev: []string{"pytest"}},
@@ -793,9 +780,6 @@ func TestClassifyKeywordsMatchWholeNameSegments(t *testing.T) {
 			classification := classify("Bump "+test.dependency+" from 1.0.0 to 1.0.1", "", "", nil)
 			if !reflect.DeepEqual(nonNil(classification.DevToolingKeywords), nonNil(test.wantDev)) {
 				t.Fatalf("DevToolingKeywords = %v, want %v", classification.DevToolingKeywords, test.wantDev)
-			}
-			if !reflect.DeepEqual(nonNil(classification.InfraSensitiveKeywords), nonNil(test.wantInfra)) {
-				t.Fatalf("InfraSensitiveKeywords = %v, want %v", classification.InfraSensitiveKeywords, test.wantInfra)
 			}
 		})
 	}
