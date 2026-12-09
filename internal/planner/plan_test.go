@@ -1,29 +1,30 @@
 package planner
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/JakeTRogers/depflow/internal/dependabot"
+	"github.com/JakeTRogers/depflow/internal/githubcli"
 )
 
 func TestBuildOrdersByBucket(t *testing.T) {
 	t.Parallel()
 
 	plan := Build([]dependabot.PR{
-		newPR(8, "major", dependabot.Classification{ChangeKind: dependabot.ChangeMajor, PreviousVersion: "1.0.0", NextVersion: "2.0.0"}),
+		newPR(7, "major", dependabot.Classification{ChangeKind: dependabot.ChangeMajor, PreviousVersion: "1.0.0", NextVersion: "2.0.0"}),
 		newPR(4, "minor", dependabot.Classification{ChangeKind: dependabot.ChangeMinor}),
 		newPR(2, "dev", dependabot.Classification{ChangeKind: dependabot.ChangeMinor, DeveloperTooling: true, DevToolingKeywords: []string{"golangci-lint"}}),
 		newPR(6, "unknown", dependabot.Classification{ChangeKind: dependabot.ChangeUnknown}),
 		newPR(5, "grouped", dependabot.Classification{ChangeKind: dependabot.ChangePatch, Grouped: true}),
-		newPR(7, "infra", dependabot.Classification{ChangeKind: dependabot.ChangePatch, InfrastructureSensitive: true, InfraSensitiveKeywords: []string{"docker"}}),
 		newPR(3, "patch", dependabot.Classification{ChangeKind: dependabot.ChangePatch}),
 		newPR(1, "ci", dependabot.Classification{ChangeKind: dependabot.ChangePatch, Ecosystem: "github-actions", CI: true}),
 	})
 
 	got := planNumbers(plan)
-	want := []int{1, 2, 3, 4, 5, 6, 7, 8}
+	want := []int{1, 2, 3, 4, 5, 6, 7}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("order = %#v, want %#v", got, want)
 	}
@@ -66,8 +67,11 @@ func TestRankHelpers(t *testing.T) {
 	if got := bucketRank(BucketUnknown); got != 6 {
 		t.Fatalf("bucketRank(BucketUnknown) = %d, want 6", got)
 	}
-	if got := bucketRank(Bucket("custom")); got != 9 {
-		t.Fatalf("bucketRank(custom) = %d, want 9", got)
+	if got := bucketRank(BucketMajor); got != 7 {
+		t.Fatalf("bucketRank(BucketMajor) = %d, want 7", got)
+	}
+	if got := bucketRank(Bucket("infra-sensitive")); got != 8 {
+		t.Fatalf("bucketRank(infra-sensitive) = %d, want 8", got)
 	}
 	if got := changeKindRank(dependabot.ChangeMajor); got != 4 {
 		t.Fatalf("changeKindRank(ChangeMajor) = %d, want 4", got)
@@ -88,7 +92,6 @@ func TestBuildReasonBranches(t *testing.T) {
 	}{
 		{name: "major", classification: dependabot.Classification{PreviousVersion: "1.0.0", NextVersion: "2.0.0"}, bucket: BucketMajor, wantContains: "major update from 1.0.0 to 2.0.0"},
 		{name: "grouped major fallback", classification: dependabot.Classification{Grouped: true, ContainsMajorUpdate: true}, bucket: BucketMajor, wantContains: "contains at least one major version bump"},
-		{name: "infra", classification: dependabot.Classification{InfraSensitiveKeywords: []string{"docker"}}, bucket: BucketInfraSensitive, wantContains: "docker"},
 		{name: "unknown", classification: dependabot.Classification{}, bucket: BucketUnknown, wantContains: "conservative unknown bucket"},
 		{name: "commit update", classification: dependabot.Classification{PreviousVersion: "08eba0b27e820071cde6df949e0beb9ba4906955", NextVersion: "34e1148"}, bucket: BucketUnknown, wantContains: "commit update from 08eba0b to 34e1148"},
 		{name: "mixed commit update keeps version", classification: dependabot.Classification{PreviousVersion: "v1.2.3-beta.1", NextVersion: "34e1148"}, bucket: BucketUnknown, wantContains: "from v1.2.3-beta.1 to 34e1148"},
@@ -124,19 +127,12 @@ func TestSelectBucketTreatsAnyMajorSignalAsMajor(t *testing.T) {
 			want: BucketMajor,
 		},
 		{
-			name: "infra sensitive body major",
+			name: "developer tooling body major",
 			classification: dependabot.Classification{
-				InfrastructureSensitive: true,
-				ContainsMajorUpdate:     true,
+				DeveloperTooling:    true,
+				ContainsMajorUpdate: true,
 			},
 			want: BucketMajor,
-		},
-		{
-			name: "non-major infra stays infra",
-			classification: dependabot.Classification{
-				InfrastructureSensitive: true,
-			},
-			want: BucketInfraSensitive,
 		},
 	}
 
@@ -251,5 +247,118 @@ func TestBuildOrdersSecurityUpdatesFirstWithinBucket(t *testing.T) {
 	}
 	if strings.Contains(plan.Items[2].Reason, "Dependabot alert") {
 		t.Fatalf("non-security reason = %q", plan.Items[2].Reason)
+	}
+}
+
+func TestBuildPlacesDevelopmentDependencies(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		classification dependabot.Classification
+		wantBucket     Bucket
+		wantReason     string
+	}{
+		{
+			name:           "development dependency without a keyword",
+			classification: dependabot.Classification{ChangeKind: dependabot.ChangeMinor, DependencyType: dependabot.DependencyDevelopment, DeveloperTooling: true},
+			wantBucket:     BucketDevTooling,
+			wantReason:     "development dependency",
+		},
+		{
+			name: "development dependency with a keyword",
+			classification: dependabot.Classification{
+				ChangeKind: dependabot.ChangePatch, DependencyType: dependabot.DependencyDevelopment, DeveloperTooling: true, DevToolingKeywords: []string{"ruff"},
+			},
+			wantBucket: BucketDevTooling,
+			wantReason: "development dependency; matched developer tooling keyword(s): ruff",
+		},
+		{
+			name: "production dependency with a keyword",
+			classification: dependabot.Classification{
+				ChangeKind: dependabot.ChangePatch, DependencyType: dependabot.DependencyProduction, DeveloperTooling: true, DevToolingKeywords: []string{"golangci-lint"},
+			},
+			wantBucket: BucketDevTooling,
+			wantReason: "matched developer tooling keyword(s): golangci-lint",
+		},
+		{
+			name: "major development dependency",
+			classification: dependabot.Classification{
+				ChangeKind: dependabot.ChangeMajor, PreviousVersion: "8.0.0", NextVersion: "9.0.0", DependencyType: dependabot.DependencyDevelopment, DeveloperTooling: true,
+			},
+			wantBucket: BucketMajor,
+			wantReason: "major update from 8.0.0 to 9.0.0 sorts last",
+		},
+		{
+			name: "grouped development dependencies",
+			classification: dependabot.Classification{
+				Grouped: true, DependencyType: dependabot.DependencyDevelopment, DeveloperTooling: true, DevToolingKeywords: []string{"pytest"},
+			},
+			wantBucket: BucketDevTooling,
+			wantReason: "grouped update of development dependencies only",
+		},
+		{
+			name: "grouped development dependencies with a major bump",
+			classification: dependabot.Classification{
+				Grouped: true, ContainsMajorUpdate: true, DependencyType: dependabot.DependencyDevelopment, DeveloperTooling: true,
+			},
+			wantBucket: BucketMajor,
+			wantReason: "contains at least one major version bump; sorts last",
+		},
+		{
+			name: "grouped mixed dependency types",
+			classification: dependabot.Classification{
+				Grouped: true, DependencyType: dependabot.DependencyProduction, DeveloperTooling: true, DevToolingKeywords: []string{"pytest"},
+			},
+			wantBucket: BucketGrouped,
+			wantReason: "grouped update sorts after simple low-risk updates",
+		},
+		{
+			name:           "grouped unknown dependency types",
+			classification: dependabot.Classification{Grouped: true, DependencyType: dependabot.DependencyUnknown},
+			wantBucket:     BucketGrouped,
+			wantReason:     "grouped update sorts after simple low-risk updates",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			plan := Build([]dependabot.PR{newPR(1, test.name, test.classification)})
+			item := plan.Items[0]
+			if item.Bucket != test.wantBucket || item.Reason != test.wantReason {
+				t.Fatalf("bucket, reason = %q, %q; want %q, %q", item.Bucket, item.Reason, test.wantBucket, test.wantReason)
+			}
+		})
+	}
+}
+
+func TestBuildOrdersFormerInfraKeywordsByChangeKind(t *testing.T) {
+	t.Parallel()
+
+	normalize := func(number int, title, headRef string) dependabot.PR {
+		t.Helper()
+		pr, ok := dependabot.Normalize(githubcli.PullRequest{
+			Number: number, Title: title, HeadRefName: headRef, Author: githubcli.PullRequestAuthor{Login: "dependabot[bot]"},
+		})
+		if !ok {
+			t.Fatalf("Normalize(%q) ok = false", title)
+		}
+		return pr
+	}
+
+	plan := Build([]dependabot.PR{
+		normalize(3, "Bump @aws-sdk/client-s3 from 3.600.0 to 3.600.1", "dependabot/npm_and_yarn/aws-sdk/client-s3-3.600.1"),
+		normalize(2, "Bump lodash from 4.17.21 to 4.18.0", "dependabot/npm_and_yarn/lodash-4.18.0"),
+		normalize(1, "Bump docker/login-action from 3.0.0 to 3.1.0", "dependabot/github_actions/docker/login-action-3.1.0"),
+	})
+
+	got := make([]string, 0, len(plan.Items))
+	for _, item := range plan.Items {
+		got = append(got, fmt.Sprintf("#%d %s", item.PR.Number, item.Bucket))
+	}
+	want := []string{"#1 ci", "#3 patch", "#2 minor"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("plan = %v, want %v", got, want)
 	}
 }

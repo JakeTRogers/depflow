@@ -183,12 +183,12 @@ func writePlannedPR(writer io.Writer, index int, item planner.PlannedPR) error {
 
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "%d. #%d [%s] %s\n", index, item.PR.Number, item.Bucket, title)
-	fmt.Fprintf(&builder, "   signals: ecosystem=%s change=%s grouped=%s dev-tooling=%s infra-sensitive=%s security=%s\n",
+	fmt.Fprintf(&builder, "   signals: ecosystem=%s change=%s grouped=%s type=%s dev-tooling=%s security=%s\n",
 		displayOrUnknown(classification.Ecosystem),
 		classification.EffectiveChangeKind(),
 		yesNo(classification.Grouped),
+		displayOrUnknown(string(classification.DependencyType)),
 		yesNo(classification.DeveloperTooling),
-		yesNo(classification.InfrastructureSensitive),
 		securityLabel(classification.Security))
 	if dependencyName != "" {
 		fmt.Fprintf(&builder, "   dependency: %s\n", dependencyName)

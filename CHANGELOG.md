@@ -1,3 +1,13 @@
+## v2.4.0 (2026-12-09)
+
+### Feat
+
+- classify developer tooling by Dependabot dependency type
+
+### Fix
+
+- read Dependabot alerts from the PR's host without --repo
+
 ## v2.3.3 (2026-11-25)
 
 ### Fix

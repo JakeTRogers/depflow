@@ -10,8 +10,10 @@ import (
 
 type stubExecutor struct {
 	output []byte
-	err    error
-	calls  [][]string
+	// outputs, when set, answers each call in turn instead of output.
+	outputs [][]byte
+	err     error
+	calls   [][]string
 }
 
 func (s *stubExecutor) Run(_ context.Context, args ...string) ([]byte, error) {
@@ -19,6 +21,12 @@ func (s *stubExecutor) Run(_ context.Context, args ...string) ([]byte, error) {
 	s.calls = append(s.calls, copyArgs)
 	if s.err != nil {
 		return nil, s.err
+	}
+	if len(s.outputs) > 0 {
+		if len(s.calls) > len(s.outputs) {
+			return nil, errors.New("unexpected call")
+		}
+		return s.outputs[len(s.calls)-1], nil
 	}
 
 	return s.output, nil

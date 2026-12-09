@@ -3,6 +3,8 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -52,7 +54,7 @@ func TestSecuritySignalInOutputs(t *testing.T) {
 			name:       "details show signal and reason",
 			alerts:     axiosAlert(),
 			args:       []string{"plan", "--details"},
-			wantStdout: []string{"infra-sensitive=no security=high\n", "reason: minor update from 1.6.0 to 1.7.0; fixes a high-severity Dependabot alert\n", "infra-sensitive=no security=no\n"},
+			wantStdout: []string{"dev-tooling=no security=high\n", "reason: minor update from 1.6.0 to 1.7.0; fixes a high-severity Dependabot alert\n", "dev-tooling=no security=no\n"},
 		},
 		{
 			name:       "scan shows unknown when alerts are unreadable",
@@ -130,5 +132,67 @@ func TestSecurityOnlyRejectedWithPlanFile(t *testing.T) {
 	run := runWithDeps(t, commandDeps{lister: planFileFixture()}, "", "--repo", "owner/repo", "--security-only", "execute", "--plan", path)
 	if run.err == nil || !strings.Contains(run.err.Error(), "flag --security-only cannot be used with --plan") {
 		t.Fatalf("error = %v, want --plan conflict", run.err)
+	}
+}
+
+func TestAlertsAreReadFromThePullRequestsHostWithoutRepo(t *testing.T) {
+	t.Parallel()
+
+	withURLs := func(format string) *fakeLister {
+		lister := planFileFixture()
+		for index := range lister.pullRequests {
+			lister.pullRequests[index].URL = fmt.Sprintf(format, lister.pullRequests[index].Number)
+		}
+		return lister
+	}
+
+	tests := []struct {
+		name       string
+		lister     *fakeLister
+		args       []string
+		wantRepos  []string
+		wantStdout string
+		wantErr    string
+	}{
+		{
+			name:       "host comes from the PR URL",
+			lister:     withURLs("https://ghe.example.com/Owner/Repo/pull/%d"),
+			args:       []string{"scan"},
+			wantRepos:  []string{"ghe.example.com/owner/repo"},
+			wantStdout: "security=high\n",
+		},
+		{
+			name:       "unparseable PR URL leaves security unknown",
+			lister:     withURLs("https://ghe.example.com/pr/%d"),
+			args:       []string{"scan"},
+			wantStdout: "security=unknown\n",
+		},
+		{
+			name:    "unparseable PR URL fails --security-only",
+			lister:  withURLs("https://ghe.example.com/pr/%d"),
+			args:    []string{"plan", "--security-only"},
+			wantErr: "pass --repo",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			alerts := axiosAlert()
+			run := runWithDeps(t, commandDeps{lister: test.lister, alerts: alerts}, "", test.args...)
+			if test.wantErr != "" {
+				if run.err == nil || !strings.Contains(run.err.Error(), test.wantErr) {
+					t.Fatalf("error = %v, want substring %q", run.err, test.wantErr)
+				}
+			} else if run.err != nil {
+				t.Fatalf("Execute() error = %v", run.err)
+			}
+			if !reflect.DeepEqual(alerts.repos, test.wantRepos) {
+				t.Fatalf("alert lookups = %v, want %v", alerts.repos, test.wantRepos)
+			}
+			if !strings.Contains(run.stdout, test.wantStdout) {
+				t.Fatalf("stdout missing %q:\n%s", test.wantStdout, run.stdout)
+			}
+		})
 	}
 }

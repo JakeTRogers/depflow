@@ -25,8 +25,6 @@ const (
 	BucketGrouped Bucket = "grouped"
 	// BucketUnknown keeps insufficiently classified updates in a conservative late bucket.
 	BucketUnknown Bucket = "unknown"
-	// BucketInfraSensitive keeps infra-sensitive updates late.
-	BucketInfraSensitive Bucket = "infra-sensitive"
 	// BucketMajor keeps major updates last.
 	BucketMajor Bucket = "major"
 )
@@ -140,8 +138,9 @@ func selectBucket(classification dependabot.Classification) Bucket {
 	switch {
 	case classification.HasMajorVersionBump():
 		return BucketMajor
-	case classification.InfrastructureSensitive:
-		return BucketInfraSensitive
+	case classification.Grouped && classification.DependencyType == dependabot.DependencyDevelopment:
+		// A group of development dependencies only is tooling, not a riskier mixed update.
+		return BucketDevTooling
 	case classification.Grouped:
 		return BucketGrouped
 	case classification.CI:
@@ -171,12 +170,10 @@ func bucketRank(bucket Bucket) int {
 		return 5
 	case BucketUnknown:
 		return 6
-	case BucketInfraSensitive:
-		return 7
 	case BucketMajor:
-		return 8
+		return 7
 	default:
-		return 9
+		return 8
 	}
 }
 
@@ -214,7 +211,7 @@ func buildReason(classification dependabot.Classification, bucket Bucket) string
 	case BucketCI:
 		return "GitHub Actions ecosystem update sorts first"
 	case BucketDevTooling:
-		return fmt.Sprintf("matched developer tooling keyword(s): %s", strings.Join(classification.DevToolingKeywords, ", "))
+		return devToolingReason(classification)
 	case BucketPatch:
 		if classification.PreviousVersion != "" && classification.NextVersion != "" {
 			return fmt.Sprintf("patch update from %s to %s", classification.PreviousVersion, classification.NextVersion)
@@ -232,11 +229,6 @@ func buildReason(classification dependabot.Classification, bucket Bucket) string
 			return fmt.Sprintf("commit update from %s to %s has no version impact; kept in the conservative unknown bucket", shortSHA(classification.PreviousVersion), shortSHA(classification.NextVersion))
 		}
 		return "insufficient metadata for a low-risk bucket; kept in the conservative unknown bucket"
-	case BucketInfraSensitive:
-		if len(classification.InfraSensitiveKeywords) > 0 {
-			return fmt.Sprintf("matched infra-sensitive keyword(s): %s; sorts after low-risk buckets", strings.Join(classification.InfraSensitiveKeywords, ", "))
-		}
-		return "infra-sensitive update sorts after low-risk buckets"
 	case BucketMajor:
 		if classification.PreviousVersion != "" && classification.NextVersion != "" {
 			return fmt.Sprintf("major update from %s to %s sorts last", classification.PreviousVersion, classification.NextVersion)
@@ -248,6 +240,26 @@ func buildReason(classification dependabot.Classification, bucket Bucket) string
 	default:
 		return "deterministic tie-breakers applied"
 	}
+}
+
+// devToolingReason names what made a PR developer tooling: its development dependency type, its
+// keyword matches, or both.
+func devToolingReason(classification dependabot.Classification) string {
+	if classification.Grouped && classification.DependencyType == dependabot.DependencyDevelopment {
+		return "grouped update of development dependencies only"
+	}
+
+	var sources []string
+	if classification.DependencyType == dependabot.DependencyDevelopment {
+		sources = append(sources, "development dependency")
+	}
+	if len(classification.DevToolingKeywords) > 0 {
+		sources = append(sources, fmt.Sprintf("matched developer tooling keyword(s): %s", strings.Join(classification.DevToolingKeywords, ", ")))
+	}
+	if len(sources) == 0 {
+		return "developer tooling update"
+	}
+	return strings.Join(sources, "; ")
 }
 
 // shortSHA abbreviates a full 40-character commit SHA to git's default seven characters and

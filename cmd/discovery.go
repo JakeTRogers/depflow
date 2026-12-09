@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"sort"
 	"strings"
 
+	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planner"
@@ -25,6 +27,11 @@ func discoverDependabotPRs(ctx context.Context, deps commandDeps, opts *commandO
 			return nil, fmt.Errorf("discovering open pull requests: %w; %s", err, rerunWithRepoHint("if the current repository cannot be inferred"))
 		}
 		return nil, fmt.Errorf("discovering open pull requests: %w", err)
+	}
+
+	prs, err = dependabotPRsWithCommitMetadata(ctx, deps, opts, prs)
+	if err != nil {
+		return nil, err
 	}
 
 	dependabotPRs := make([]dependabot.PR, 0, len(prs))
@@ -47,6 +54,65 @@ func discoverDependabotPRs(ctx context.Context, deps commandDeps, opts *commandO
 	return dependabotPRs, nil
 }
 
+// dependabotPRsWithCommitMetadata keeps the Dependabot PRs among prs and attaches each one's first
+// commit message, whose metadata block records the dependency type. When the messages cannot be
+// read, the PRs keep an unknown dependency type and keyword hints still apply; only a cancelled
+// run stops discovery.
+func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, opts *commandOptions, prs []githubcli.PullRequest) ([]githubcli.PullRequest, error) {
+	dependabotPRs := make([]githubcli.PullRequest, 0, len(prs))
+	numbers := make([]int, 0, len(prs))
+	for _, pr := range prs {
+		if dependabot.IsAuthor(pr.Author.Login) {
+			dependabotPRs = append(dependabotPRs, pr)
+			numbers = append(numbers, pr.Number)
+		}
+	}
+	if len(numbers) == 0 {
+		return dependabotPRs, nil
+	}
+	repo, ok := apiRepo(opts, dependabotPRs[0].URL)
+	if !ok {
+		return dependabotPRs, nil
+	}
+
+	messages, err := deps.lister.FirstCommitMessages(ctx, repo, numbers)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("reading Dependabot commit metadata: %w", ctxErr)
+		}
+		return dependabotPRs, nil
+	}
+	for index := range dependabotPRs {
+		dependabotPRs[index].FirstCommitMessage = messages[dependabotPRs[index].Number]
+	}
+	return dependabotPRs, nil
+}
+
+// apiRepo names the repository for gh api requests: --repo when given, otherwise the
+// HOST/OWNER/REPO of a discovered PR's URL. gh api sends its {owner}/{repo} placeholders to its
+// default host rather than the checkout's, so depflow never relies on them.
+func apiRepo(opts *commandOptions, pullRequestURL string) (string, bool) {
+	if opts.repo != "" {
+		return opts.repo, true
+	}
+	return repoFromPullRequestURL(pullRequestURL)
+}
+
+// repoFromPullRequestURL returns the HOST/OWNER/REPO of a pull request URL such as
+// https://github.com/owner/repo/pull/12.
+func repoFromPullRequestURL(raw string) (string, bool) {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return "", false
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(parts) != 4 || parts[2] != "pull" {
+		return "", false
+	}
+	repo, err := config.CanonicalRepo(parsed.Host + "/" + parts[0] + "/" + parts[1])
+	return repo, err == nil
+}
+
 // markSecurityUpdates records which PRs fix open Dependabot alerts. Alerts need extra access, so
 // when they cannot be read the PRs keep an unknown status, unless --security-only depends on it.
 func markSecurityUpdates(ctx context.Context, deps commandDeps, opts *commandOptions, prs []dependabot.PR) error {
@@ -60,7 +126,15 @@ func markSecurityUpdates(ctx context.Context, deps commandDeps, opts *commandOpt
 		return nil
 	}
 
-	raw, err := deps.alerts.ListOpenDependabotAlerts(ctx, opts.repo)
+	repo, ok := apiRepo(opts, prs[0].URL)
+	if !ok {
+		if opts.securityOnly {
+			return errors.New("--security-only needs the repository's Dependabot alerts, but its host could not be determined; pass --repo")
+		}
+		return nil
+	}
+
+	raw, err := deps.alerts.ListOpenDependabotAlerts(ctx, repo)
 	if err != nil {
 		if opts.securityOnly {
 			return fmt.Errorf("--security-only needs read access to the repository's Dependabot alerts: %w", err)

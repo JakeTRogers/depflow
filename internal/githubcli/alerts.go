@@ -19,9 +19,9 @@ type DependabotAlert struct {
 
 const alertsJQ = ".[] | {ecosystem: .dependency.package.ecosystem, package: .dependency.package.name, severity: .security_advisory.severity}"
 
-// ListOpenDependabotAlerts returns the repository's open Dependabot alerts. An empty repo uses
-// the repository gh infers. Reading alerts needs access to them, so callers should expect
-// permission errors for repositories the user does not administer.
+// ListOpenDependabotAlerts returns the repository's open Dependabot alerts. Reading alerts needs
+// access to them, so callers should expect permission errors for repositories the user does not
+// administer.
 func (c *client) ListOpenDependabotAlerts(ctx context.Context, repo string) ([]DependabotAlert, error) {
 	args, err := dependabotAlertsArgs(repo)
 	if err != nil {
@@ -51,17 +51,12 @@ func dependabotAlertsArgs(repo string) ([]string, error) {
 	const query = "dependabot/alerts?state=open&per_page=100"
 
 	switch strings.Count(repo, "/") {
-	case 0:
-		if repo != "" {
-			return nil, fmt.Errorf("repo must be in OWNER/REPO or HOST/OWNER/REPO format")
-		}
-		return []string{"api", "repos/{owner}/{repo}/" + query, "--paginate", "--jq", alertsJQ}, nil
 	case 1:
 		return []string{"api", "repos/" + repo + "/" + query, "--paginate", "--jq", alertsJQ}, nil
 	case 2:
 		parts := strings.SplitN(repo, "/", 3)
 		return []string{"api", "repos/" + parts[1] + "/" + parts[2] + "/" + query, "--hostname", parts[0], "--paginate", "--jq", alertsJQ}, nil
 	default:
-		return nil, fmt.Errorf("repo must be in OWNER/REPO or HOST/OWNER/REPO format")
+		return nil, errRepoFormat
 	}
 }

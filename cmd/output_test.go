@@ -37,11 +37,11 @@ func TestWriteScannedPRSanitizesGitHubFields(t *testing.T) {
 		HeadRef: "dependabot/npm_and_yarn/lodash-4.17.21\x1b[31m",
 		Labels:  []string{"dependencies\x1b[0m", "security\x07"},
 		Classification: dependabot.Classification{
-			DependencyName:          "lodash\x1b[0m",
-			Ecosystem:               "npm-and-yarn\x07",
-			ChangeKind:              dependabot.ChangePatch,
-			DeveloperTooling:        true,
-			InfrastructureSensitive: false,
+			DependencyName:   "lodash\x1b[0m",
+			Ecosystem:        "npm-and-yarn\x07",
+			ChangeKind:       dependabot.ChangePatch,
+			DependencyType:   dependabot.DependencyType("development\x1b[0m"),
+			DeveloperTooling: true,
 		},
 	}
 
