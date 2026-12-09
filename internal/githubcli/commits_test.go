@@ -50,7 +50,6 @@ func TestFirstCommitMessagesResolvesRepositoryArguments(t *testing.T) {
 		repo      string
 		wantPairs [][2]string
 	}{
-		{repo: "", wantPairs: [][2]string{{"-F", "owner={owner}"}, {"-F", "name={repo}"}}},
 		{repo: "owner/repo", wantPairs: [][2]string{{"-f", "owner=owner"}, {"-f", "name=repo"}}},
 		{repo: "ghe.example.com/owner/repo", wantPairs: [][2]string{{"--hostname", "ghe.example.com"}, {"-f", "owner=owner"}, {"-f", "name=repo"}}},
 	}
@@ -125,6 +124,7 @@ func TestFirstCommitMessagesReportsErrors(t *testing.T) {
 		{name: "gh failure", repo: "owner/repo", executor: &stubExecutor{err: errors.New("boom")}, want: "reading first commit messages: running gh api graphql: boom"},
 		{name: "bad JSON", repo: "owner/repo", executor: &stubExecutor{output: []byte(`{`)}, want: "reading first commit messages: decoding gh api graphql JSON"},
 		{name: "bad repo", repo: "a/b/c/d", executor: &stubExecutor{}, want: "reading first commit messages: repo must be in OWNER/REPO or HOST/OWNER/REPO format"},
+		{name: "empty repo", repo: "", executor: &stubExecutor{}, want: "reading first commit messages: repo must be in OWNER/REPO or HOST/OWNER/REPO format"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

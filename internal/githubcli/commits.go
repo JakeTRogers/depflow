@@ -14,9 +14,7 @@ import (
 const firstCommitBatchSize = 100
 
 // FirstCommitMessages returns the message of the first commit of each pull request in numbers,
-// keyed by number. A pull request GitHub returns no commit for is left out. An empty repo uses
-// the repository gh infers, but queries gh's default host, so callers that know the host should
-// pass HOST/OWNER/REPO.
+// keyed by number. A pull request GitHub returns no commit for is left out.
 func (c *client) FirstCommitMessages(ctx context.Context, repo string, numbers []int) (map[int]string, error) {
 	repoArgs, err := graphqlRepositoryArgs(repo)
 	if err != nil {
@@ -73,13 +71,9 @@ func firstCommitAlias(number int) string {
 var errRepoFormat = errors.New("repo must be in OWNER/REPO or HOST/OWNER/REPO format")
 
 // graphqlRepositoryArgs passes repo to a gh api graphql query as its $owner and $name variables.
+// An OWNER/REPO repo goes to gh's default host, which is also where gh pr list --repo looks.
 func graphqlRepositoryArgs(repo string) ([]string, error) {
 	switch strings.Count(repo, "/") {
-	case 0:
-		if repo != "" {
-			return nil, errRepoFormat
-		}
-		return []string{"-F", "owner={owner}", "-F", "name={repo}"}, nil
 	case 1:
 		parts := strings.SplitN(repo, "/", 2)
 		return []string{"-f", "owner=" + parts[0], "-f", "name=" + parts[1]}, nil

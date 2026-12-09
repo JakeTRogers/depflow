@@ -63,7 +63,6 @@ func TestDependabotAlertsArgs(t *testing.T) {
 		repo string
 		want []string
 	}{
-		{repo: "", want: []string{"api", "repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100", "--paginate", "--jq", alertsJQ}},
 		{repo: "git.example.com/acme/tool", want: []string{"api", "repos/acme/tool/dependabot/alerts?state=open&per_page=100", "--hostname", "git.example.com", "--paginate", "--jq", alertsJQ}},
 	}
 	for _, test := range tests {
@@ -72,7 +71,9 @@ func TestDependabotAlertsArgs(t *testing.T) {
 			t.Fatalf("dependabotAlertsArgs(%q) = %#v, %v; want %#v", test.repo, got, err, test.want)
 		}
 	}
-	if _, err := dependabotAlertsArgs("badformat"); err == nil {
-		t.Fatal("dependabotAlertsArgs(badformat) error = nil, want format error")
+	for _, repo := range []string{"", "badformat"} {
+		if _, err := dependabotAlertsArgs(repo); err == nil {
+			t.Fatalf("dependabotAlertsArgs(%q) error = nil, want format error", repo)
+		}
 	}
 }

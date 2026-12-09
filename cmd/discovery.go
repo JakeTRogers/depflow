@@ -57,8 +57,7 @@ func discoverDependabotPRs(ctx context.Context, deps commandDeps, opts *commandO
 // dependabotPRsWithCommitMetadata keeps the Dependabot PRs among prs and attaches each one's first
 // commit message, whose metadata block records the dependency type. When the messages cannot be
 // read, the PRs keep an unknown dependency type and keyword hints still apply; only a cancelled
-// run stops discovery. Without --repo, the repository comes from a PR URL rather than gh's
-// placeholders, because gh api sends those to its default host, not the checkout's host.
+// run stops discovery.
 func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, opts *commandOptions, prs []githubcli.PullRequest) ([]githubcli.PullRequest, error) {
 	dependabotPRs := make([]githubcli.PullRequest, 0, len(prs))
 	numbers := make([]int, 0, len(prs))
@@ -71,12 +70,9 @@ func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, opts
 	if len(numbers) == 0 {
 		return dependabotPRs, nil
 	}
-	repo := opts.repo
-	if repo == "" {
-		var ok bool
-		if repo, ok = repoFromPullRequestURL(dependabotPRs[0].URL); !ok {
-			return dependabotPRs, nil
-		}
+	repo, ok := apiRepo(opts, dependabotPRs[0].URL)
+	if !ok {
+		return dependabotPRs, nil
 	}
 
 	messages, err := deps.lister.FirstCommitMessages(ctx, repo, numbers)
@@ -90,6 +86,16 @@ func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, opts
 		dependabotPRs[index].FirstCommitMessage = messages[dependabotPRs[index].Number]
 	}
 	return dependabotPRs, nil
+}
+
+// apiRepo names the repository for gh api requests: --repo when given, otherwise the
+// HOST/OWNER/REPO of a discovered PR's URL. gh api sends its {owner}/{repo} placeholders to its
+// default host rather than the checkout's, so depflow never relies on them.
+func apiRepo(opts *commandOptions, pullRequestURL string) (string, bool) {
+	if opts.repo != "" {
+		return opts.repo, true
+	}
+	return repoFromPullRequestURL(pullRequestURL)
 }
 
 // repoFromPullRequestURL returns the HOST/OWNER/REPO of a pull request URL such as
@@ -120,7 +126,15 @@ func markSecurityUpdates(ctx context.Context, deps commandDeps, opts *commandOpt
 		return nil
 	}
 
-	raw, err := deps.alerts.ListOpenDependabotAlerts(ctx, opts.repo)
+	repo, ok := apiRepo(opts, prs[0].URL)
+	if !ok {
+		if opts.securityOnly {
+			return errors.New("--security-only needs the repository's Dependabot alerts, but its host could not be determined; pass --repo")
+		}
+		return nil
+	}
+
+	raw, err := deps.alerts.ListOpenDependabotAlerts(ctx, repo)
 	if err != nil {
 		if opts.securityOnly {
 			return fmt.Errorf("--security-only needs read access to the repository's Dependabot alerts: %w", err)
