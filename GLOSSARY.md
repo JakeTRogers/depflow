@@ -38,6 +38,14 @@ _Avoid_: SHA bump
 A Dependabot PR that updates a package with an open Dependabot alert in the same ecosystem.
 _Avoid_: security fix, vulnerability PR
 
+**Dependency type**:
+How the manifest declares the dependency a PR updates, as Dependabot reports it: production, development, or indirect.
+_Avoid_: dependency scope, dependency group
+
+**Development dependency**:
+A dependency whose manifest declares it for development only, such as an npm `devDependencies` entry or a Poetry dev group member.
+_Avoid_: dev dependency (ambiguous with the developer-tooling hint), dev dep
+
 **Keyword hint**:
 A keyword match on the lead dependency's name that marks a PR with a developer-tooling hint or an infra-sensitive hint. It is a heuristic, not an assessment.
 _Avoid_: risk hint, risk score
