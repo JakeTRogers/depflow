@@ -77,13 +77,7 @@ func writeScannedPR(writer io.Writer, pr dependabot.PR) error {
 	if dependencyName != "" {
 		fmt.Fprintf(&builder, "  dependency: %s\n", dependencyName)
 	}
-	fmt.Fprintf(&builder, "  classification: ecosystem=%s change=%s grouped=%s type=%s dev-tooling=%s security=%s\n",
-		displayOrUnknown(classification.Ecosystem),
-		classification.EffectiveChangeKind(),
-		yesNo(classification.Grouped),
-		displayOrUnknown(string(classification.DependencyType)),
-		yesNo(classification.DeveloperTooling),
-		securityLabel(classification.Security))
+	fmt.Fprintf(&builder, "  classification: %s\n", formatSignals(classification))
 	fmt.Fprintf(&builder, "  labels: %s\n", formatLabels(pr.Labels))
 	fmt.Fprintf(&builder, "  url: %s\n", url)
 
