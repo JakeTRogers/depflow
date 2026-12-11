@@ -75,3 +75,33 @@ func numbers(items []planner.PlannedPR) string {
 	}
 	return fmt.Sprint(numbers)
 }
+
+func TestResultListsPRsByOutcome(t *testing.T) {
+	t.Parallel()
+
+	plan := planOf(1, 2, 3, 4, 5)
+	result := &Result{}
+	for i, outcome := range []Outcome{OutcomeFailed, OutcomeMerged, OutcomeClosedDuringRun, OutcomeFailed, OutcomeMergedPostMergeCIFailed} {
+		result.Processed = append(result.Processed, PRResult{Item: plan.Items[i], Outcome: outcome})
+	}
+	items := func(results []PRResult) []planner.PlannedPR {
+		var items []planner.PlannedPR
+		for _, pr := range results {
+			items = append(items, pr.Item)
+		}
+		return items
+	}
+
+	if got := numbers(items(result.Merged())); got != "[2]" {
+		t.Errorf("Merged() = %s, want [2]", got)
+	}
+	if got := numbers(items(result.FailedPRs())); got != "[1 4]" {
+		t.Errorf("FailedPRs() = %s, want [1 4]", got)
+	}
+	if got := numbers(items(result.MergedPostMergeCIFailed())); got != "[5]" {
+		t.Errorf("MergedPostMergeCIFailed() = %s, want [5]", got)
+	}
+	if failed := result.Failed(); failed == nil || failed.Item.PR.Number != 1 {
+		t.Errorf("Failed() = %+v, want #1", failed)
+	}
+}

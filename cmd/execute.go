@@ -307,15 +307,6 @@ func printPlanOrder(w io.Writer, header string, plan planner.Plan) error {
 	return nil
 }
 
-// summaryOutcome is how the execution summary names outcome. A PR whose post-merge CI failed is
-// listed as failed, since the run stopped on it.
-func summaryOutcome(outcome executor.Outcome) string {
-	if outcome == executor.OutcomeMergedPostMergeCIFailed {
-		return string(executor.OutcomeFailed)
-	}
-	return string(outcome)
-}
-
 func printResult(w io.Writer, result *executor.Result, notAttempted []planner.PlannedPR, showTiming bool) error {
 	if result == nil {
 		return nil
@@ -332,7 +323,7 @@ func printResult(w io.Writer, result *executor.Result, notAttempted []planner.Pl
 	}
 
 	for _, pr := range result.Processed {
-		line := fmt.Sprintf("#%d %s — %s", pr.Item.PR.Number, sanitize(pr.Item.PR.Title), summaryOutcome(pr.Outcome))
+		line := fmt.Sprintf("#%d %s — %s", pr.Item.PR.Number, sanitize(pr.Item.PR.Title), pr.Outcome)
 		if showTiming {
 			line += fmt.Sprintf(" (%s)", pr.Duration.Round(time.Second))
 		}
@@ -356,6 +347,11 @@ func printResult(w io.Writer, result *executor.Result, notAttempted []planner.Pl
 	}
 	if _, err := fmt.Fprintln(w); err != nil {
 		return fmt.Errorf("writing execution summary trailing newline: %w", err)
+	}
+	if ciFailed := result.MergedPostMergeCIFailed(); len(ciFailed) > 0 {
+		if _, err := fmt.Fprintf(w, "Merged, post-merge CI failed: %s\n", formatPRNumbers(prNumbers(ciFailed, func(pr executor.PRResult) int { return pr.Item.PR.Number }))); err != nil {
+			return fmt.Errorf("writing execution summary post-merge CI failures: %w", err)
+		}
 	}
 
 	return writeNotAttempted(w, notAttempted)

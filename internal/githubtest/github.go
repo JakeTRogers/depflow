@@ -217,12 +217,12 @@ func (g *GitHub) Push(number int, sha string, checks []Check) {
 	pr.pushedAt = time.Now()
 }
 
-// Rebase brings PR number's branch up to date with its base, as Dependabot does when asked: it
-// pushes a new head commit that runs the PR's checks again.
-func (g *GitHub) Rebase(number int) {
+// DependabotRebase brings PR number's branch up to date with its base, as Dependabot does when
+// asked: it pushes a new head commit that runs the PR's checks again.
+func (g *GitHub) DependabotRebase(number int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.pr(number).rebase()
+	g.pr(number).dependabotRebase()
 }
 
 // Close closes PR number without merging it.
@@ -521,8 +521,8 @@ func (g *GitHub) ListWorkflowRuns(ctx context.Context, repository repo.Repositor
 	return runs, nil
 }
 
-// CommentOnPR posts body on PR number. Dependabot answers "@dependabot rebase" on an open PR by
-// rebasing it at once.
+// CommentOnPR posts body on PR number. Dependabot answers "@dependabot rebase" on an open PR with
+// a Dependabot rebase at once.
 func (g *GitHub) CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error {
 	if err := g.begin(ctx, Call{Op: OpComment, Repo: repository, Number: number, Body: body}); err != nil {
 		return err
@@ -535,7 +535,7 @@ func (g *GitHub) CommentOnPR(ctx context.Context, repository repo.Repository, nu
 		return fmt.Errorf("no pull request #%d", number)
 	}
 	if body == "@dependabot rebase" && pr.State == "OPEN" {
-		pr.rebase()
+		pr.dependabotRebase()
 	}
 	return nil
 }
@@ -572,7 +572,7 @@ func (g *GitHub) startRun(branch string, run Run) {
 	g.runs[branch] = append(g.runs[branch], startedRun{Run: run, startedAt: time.Now()})
 }
 
-func (pr *pullRequest) rebase() {
+func (pr *pullRequest) dependabotRebase() {
 	pr.BehindBy = 0
 	pr.HeadSHA += "-rebased"
 	pr.pushedAt = time.Now()

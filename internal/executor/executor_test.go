@@ -24,11 +24,6 @@ import (
 // testRepo is the repository every executor test runs against.
 var testRepo = repo.MustParse("owner/repo", repo.DefaultHost)
 
-func TestMain(m *testing.M) {
-	sleepFunc = func(context.Context, time.Duration) error { return nil }
-	os.Exit(m.Run())
-}
-
 // passing is a check that has already passed.
 var passing = []githubtest.Check{{Name: "ci", Conclusion: "success"}}
 
@@ -64,12 +59,14 @@ func planOf(numbers ...int) planner.Plan {
 	return newTestPlan(prs...)
 }
 
+// testConfig polls every ten seconds and gives each wait ten minutes, with no grace periods. Tests
+// run on a testing/synctest bubble's virtual clock, so the durations cost no real time.
 func testConfig() Config {
 	return Config{
-		PollInterval:     1 * time.Millisecond,
-		CheckTimeout:     100 * time.Millisecond,
-		PostMergeDelay:   1 * time.Millisecond,
-		PostMergeTimeout: 100 * time.Millisecond,
+		PollInterval:     10 * time.Second,
+		CheckTimeout:     10 * time.Minute,
+		PostMergeDelay:   5 * time.Second,
+		PostMergeTimeout: 10 * time.Minute,
 	}
 }
 
@@ -113,18 +110,20 @@ func TestMergeMethodsPostMergeCI(t *testing.T) {
 	for _, method := range []string{"merge", "squash", "rebase"} {
 		t.Run(method, func(t *testing.T) {
 			t.Parallel()
-			fake := newGitHub(openPR(1), openPR(2))
-			fake.AddRun("main", githubtest.Run{Name: "CI", Conclusion: "failure", HeadSHA: "old-pr-head"})
-			cfg := testConfig()
-			cfg.MergeMethod = method
-			result, err := Run(context.Background(), fake, planOf(1, 2), testRepo, cfg, nil, nil)
-			var methods []string
-			for _, merge := range fake.Calls(githubtest.OpMerge) {
-				methods = append(methods, merge.Method)
-			}
-			if err != nil || len(result.Merged()) != 2 || strings.Join(methods, ",") != method+","+method {
-				t.Fatalf("%+v, %v, methods=%v", result, err, methods)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				fake := newGitHub(openPR(1), openPR(2))
+				fake.AddRun("main", githubtest.Run{Name: "CI", Conclusion: "failure", HeadSHA: "old-pr-head"})
+				cfg := testConfig()
+				cfg.MergeMethod = method
+				result, err := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, nil, nil)
+				var methods []string
+				for _, merge := range fake.Calls(githubtest.OpMerge) {
+					methods = append(methods, merge.Method)
+				}
+				if err != nil || len(result.Merged()) != 2 || strings.Join(methods, ",") != method+","+method {
+					t.Fatalf("%+v, %v, methods=%v", result, err, methods)
+				}
+			})
 		})
 	}
 }
@@ -309,92 +308,94 @@ func TestRun(t *testing.T) {
 }
 
 func TestRunPostMergeDelayHonorsContextCancellation(t *testing.T) {
-	originalSleepFunc := sleepFunc
-	t.Cleanup(func() {
-		sleepFunc = originalSleepFunc
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(openPR(1), openPR(2))
+		cfg := testConfig()
+		cfg.PostMergeDelay = time.Minute
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// PR #1 merges at once, so the run is halfway through the post-merge delay when cancelled.
+		defer time.AfterFunc(30*time.Second, cancel).Stop()
+
+		start := time.Now()
+		result, err := Run(ctx, fake, planOf(1, 2), testRepo, cfg, testLogger(), nopProgress{})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error: got %v, want %v", err, context.Canceled)
+		}
+		if elapsed := time.Since(start); elapsed != 30*time.Second {
+			t.Fatalf("Run returned after %s, want 30s", elapsed)
+		}
+		if len(result.Processed) != 1 {
+			t.Fatalf("processed count: got %d, want 1", len(result.Processed))
+		}
+		if result.Processed[0].Outcome != OutcomeMerged {
+			t.Fatalf("first PR status: got %s, want %s", result.Processed[0].Outcome, OutcomeMerged)
+		}
+		if got := approvalsAndMerges(fake); got != "[approve #1 merge #1]" {
+			t.Fatalf("approve and merge calls: got %s, want [approve #1 merge #1]", got)
+		}
+		if polls := fake.Calls(githubtest.OpListRuns); len(polls) != 0 {
+			t.Fatalf("list-runs calls = %v, want none before the delay ends", polls)
+		}
 	})
-
-	sleepStarted := make(chan struct{})
-	sleepFunc = func(ctx context.Context, _ time.Duration) error {
-		close(sleepStarted)
-		<-ctx.Done()
-		return ctx.Err()
-	}
-
-	fake := newGitHub(openPR(1), openPR(2))
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	go func() {
-		<-sleepStarted
-		cancel()
-	}()
-
-	result, err := Run(ctx, fake, planOf(1, 2), testRepo, testConfig(), testLogger(), nopProgress{})
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("error: got %v, want %v", err, context.Canceled)
-	}
-	if len(result.Processed) != 1 {
-		t.Fatalf("processed count: got %d, want 1", len(result.Processed))
-	}
-	if result.Processed[0].Outcome != OutcomeMerged {
-		t.Fatalf("first PR status: got %s, want %s", result.Processed[0].Outcome, OutcomeMerged)
-	}
-	if got := approvalsAndMerges(fake); got != "[approve #1 merge #1]" {
-		t.Fatalf("approve and merge calls: got %s, want [approve #1 merge #1]", got)
-	}
 }
 
 func TestRunNilLoggerUsesNoopLogger(t *testing.T) {
 	t.Parallel()
 
-	result, err := Run(context.Background(), newGitHub(openPR(1)), planOf(1), testRepo, testConfig(), nil, nil)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(result.Processed) != 1 {
-		t.Fatalf("processed count: got %d, want 1", len(result.Processed))
-	}
-	if result.Processed[0].Outcome != OutcomeMerged {
-		t.Fatalf("status: got %s, want %s", result.Processed[0].Outcome, OutcomeMerged)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		result, err := Run(t.Context(), newGitHub(openPR(1)), planOf(1), testRepo, testConfig(), nil, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(result.Processed) != 1 {
+			t.Fatalf("processed count: got %d, want 1", len(result.Processed))
+		}
+		if result.Processed[0].Outcome != OutcomeMerged {
+			t.Fatalf("status: got %s, want %s", result.Processed[0].Outcome, OutcomeMerged)
+		}
+	})
 }
 
 func TestRunAdminOverrideContinuesAfterFailedChecks(t *testing.T) {
 	t.Parallel()
 
-	fake := newGitHub(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}, {Name: "lint", Conclusion: "success"}}})
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}, {Name: "lint", Conclusion: "success"}}})
 
-	var logBuf bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	cfg := testConfig()
-	cfg.Admin = true
+		var logBuf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelWarn}))
+		cfg := testConfig()
+		cfg.Admin = true
 
-	result, err := Run(context.Background(), fake, planOf(1), testRepo, cfg, log, nopProgress{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(result.Merged()) != 1 {
-		t.Fatalf("merged count: got %d, want 1", len(result.Merged()))
-	}
-	if got := approvalsAndMerges(fake); got != "[approve #1 merge #1]" {
-		t.Fatalf("approve and merge calls: got %s, want [approve #1 merge #1]", got)
-	}
-	if merge := fake.Calls(githubtest.OpMerge)[0]; !merge.Admin {
-		t.Fatalf("merge call = %+v, want an admin merge", merge)
-	}
+		result, err := Run(t.Context(), fake, planOf(1), testRepo, cfg, log, nopProgress{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(result.Merged()) != 1 {
+			t.Fatalf("merged count: got %d, want 1", len(result.Merged()))
+		}
+		if got := approvalsAndMerges(fake); got != "[approve #1 merge #1]" {
+			t.Fatalf("approve and merge calls: got %s, want [approve #1 merge #1]", got)
+		}
+		if merge := fake.Calls(githubtest.OpMerge)[0]; !merge.Admin {
+			t.Fatalf("merge call = %+v, want an admin merge", merge)
+		}
 
-	logOutput := logBuf.String()
-	if !strings.Contains(logOutput, "admin override: continuing despite failed CI checks") {
-		t.Fatalf("log output = %q, want admin override summary warning", logOutput)
-	}
-	if !strings.Contains(logOutput, "admin override: bypassed failed check") {
-		t.Fatalf("log output = %q, want per-check admin override warning", logOutput)
-	}
-	if !strings.Contains(logOutput, "check=ci") {
-		t.Fatalf("log output = %q, want failed check name", logOutput)
-	}
+		logOutput := logBuf.String()
+		if !strings.Contains(logOutput, "admin override: continuing despite failed CI checks") {
+			t.Fatalf("log output = %q, want admin override summary warning", logOutput)
+		}
+		if !strings.Contains(logOutput, "admin override: bypassed failed check") {
+			t.Fatalf("log output = %q, want per-check admin override warning", logOutput)
+		}
+		if !strings.Contains(logOutput, "check=ci") {
+			t.Fatalf("log output = %q, want failed check name", logOutput)
+		}
+	})
 }
 
 type spyProgress struct {
@@ -464,106 +465,117 @@ func TestRunCountsAMergedPRWhenItMerges(t *testing.T) {
 func TestRunProgressUpdates(t *testing.T) {
 	t.Parallel()
 
-	fake := newGitHub(githubtest.PR{Number: 10, State: "MERGED"}, openPR(20))
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(githubtest.PR{Number: 10, State: "MERGED"}, openPR(20))
 
-	spy := &spyProgress{}
-	var logBuf bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&logBuf, nil))
-	result, err := Run(context.Background(), fake, planOf(10, 20), testRepo, testConfig(), log, spy)
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-
-	if len(result.Processed) != 2 {
-		t.Fatalf("processed: got %d, want 2", len(result.Processed))
-	}
-
-	spy.mu.Lock()
-	defer spy.mu.Unlock()
-
-	if spy.incs != 2 {
-		t.Errorf("increment calls: got %d, want 2", spy.incs)
-	}
-
-	for _, want := range []string{
-		"PR #10 closed during run",
-		"Merged PR #20",
-		"Merged PR #20 (last PR, skipping post-merge CI wait)",
-	} {
-		if !slices.Contains(spy.statuses, want) {
-			t.Errorf("expected status %q, got: %v", want, spy.statuses)
+		spy := &spyProgress{}
+		var logBuf bytes.Buffer
+		log := slog.New(slog.NewTextHandler(&logBuf, nil))
+		result, err := Run(t.Context(), fake, planOf(10, 20), testRepo, testConfig(), log, spy)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
-	}
-	if want := `msg="PR closed during run" number=10 state=MERGED`; !strings.Contains(logBuf.String(), want) {
-		t.Errorf("log output = %q, want it to contain %q", logBuf.String(), want)
-	}
+
+		if len(result.Processed) != 2 {
+			t.Fatalf("processed: got %d, want 2", len(result.Processed))
+		}
+
+		spy.mu.Lock()
+		defer spy.mu.Unlock()
+
+		if spy.incs != 2 {
+			t.Errorf("increment calls: got %d, want 2", spy.incs)
+		}
+
+		for _, want := range []string{
+			"PR #10 closed during run",
+			"Merged PR #20",
+			"Merged PR #20 (last PR, skipping post-merge CI wait)",
+		} {
+			if !slices.Contains(spy.statuses, want) {
+				t.Errorf("expected status %q, got: %v", want, spy.statuses)
+			}
+		}
+		if want := `msg="PR closed during run" number=10 state=MERGED`; !strings.Contains(logBuf.String(), want) {
+			t.Errorf("log output = %q, want it to contain %q", logBuf.String(), want)
+		}
+	})
 }
 
 func TestRunPostMergeFailureRecordsMergedPostMergeCIFailed(t *testing.T) {
 	t.Parallel()
 
-	fake := newGitHub(openPR(1), openPR(2))
-	fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "failure"})
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(openPR(1), openPR(2))
+		fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "failure"})
 
-	result, err := Run(context.Background(), fake, planOf(1, 2), testRepo, testConfig(), testLogger(), nopProgress{})
-	if !errors.Is(err, ErrExecutionFailed) {
-		t.Fatalf("error: got %v, want %v", err, ErrExecutionFailed)
-	}
-	if len(result.Processed) != 1 {
-		t.Fatalf("processed count: got %d, want 1", len(result.Processed))
-	}
-	if result.Processed[0].Outcome != OutcomeMergedPostMergeCIFailed {
-		t.Fatalf("outcome: got %s, want %s", result.Processed[0].Outcome, OutcomeMergedPostMergeCIFailed)
-	}
-	if result.Failed() == nil {
-		t.Fatal("expected failed result")
-	}
-	if errors.Is(result.Processed[0].Error, ErrPostMergeTimeout) {
-		t.Fatalf("error: got %v, want non-timeout post-merge failure", result.Processed[0].Error)
-	}
-	if got := approvalsAndMerges(fake); got != "[approve #1 merge #1]" {
-		t.Fatalf("approve and merge calls: got %s, want [approve #1 merge #1]", got)
-	}
+		result, err := Run(t.Context(), fake, planOf(1, 2), testRepo, testConfig(), testLogger(), nopProgress{})
+		if !errors.Is(err, ErrExecutionFailed) {
+			t.Fatalf("error: got %v, want %v", err, ErrExecutionFailed)
+		}
+		if len(result.Processed) != 1 {
+			t.Fatalf("processed count: got %d, want 1", len(result.Processed))
+		}
+		if result.Processed[0].Outcome != OutcomeMergedPostMergeCIFailed {
+			t.Fatalf("outcome: got %s, want %s", result.Processed[0].Outcome, OutcomeMergedPostMergeCIFailed)
+		}
+		if failed := result.Failed(); failed != nil {
+			t.Fatalf("Failed() = %+v, want nil for a PR that merged", failed)
+		}
+		if errors.Is(result.Processed[0].Error, ErrPostMergeTimeout) {
+			t.Fatalf("error: got %v, want non-timeout post-merge failure", result.Processed[0].Error)
+		}
+		if got := approvalsAndMerges(fake); got != "[approve #1 merge #1]" {
+			t.Fatalf("approve and merge calls: got %s, want [approve #1 merge #1]", got)
+		}
+	})
 }
 
-func TestRunRecordedDurationIncludesPostMergeWait(t *testing.T) {
+func TestRunRecordedDurationIncludesPostMergeDelayAndWait(t *testing.T) {
 	t.Parallel()
 
-	cfg := testConfig()
-	cfg.PollInterval = 20 * time.Millisecond
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig()
+		cfg.PollInterval = 10 * time.Second
+		cfg.PostMergeDelay = time.Minute
 
-	fake := newGitHub(openPR(1), githubtest.PR{Number: 2, State: "MERGED"})
-	// Post-merge CI that runs for two poll intervals forces real waiting inside
-	// waitForPostMergeCI, proving the recorded duration is not captured at merge time.
-	fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "success", After: 2 * cfg.PollInterval})
+		fake := newGitHub(openPR(1), githubtest.PR{Number: 2, State: "MERGED"})
+		// Merging PR #1 starts post-merge CI that completes 80s later.
+		fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "success", After: 80 * time.Second})
 
-	result, err := Run(context.Background(), fake, planOf(1, 2), testRepo, cfg, testLogger(), nopProgress{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if len(result.Processed) != 2 {
-		t.Fatalf("processed count: got %d, want 2", len(result.Processed))
-	}
+		result, err := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, testLogger(), nopProgress{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(result.Processed) != 2 {
+			t.Fatalf("processed count: got %d, want 2", len(result.Processed))
+		}
 
-	// The post-merge wait for PR #1 took at least two poll intervals; the recorded
-	// duration must reflect that wait, not just the time up to the merge call.
-	if want := cfg.PollInterval * 2; result.Processed[0].Duration < want {
-		t.Fatalf("PR #1 duration = %s, want at least %s (post-merge wait should be included)", result.Processed[0].Duration, want)
-	}
+		// PR #1 merges at once, waits out the one-minute delay, then sees post-merge CI running at
+		// 60s and 70s and complete at 80s.
+		if got, want := result.Processed[0].Duration, 80*time.Second; got != want {
+			t.Fatalf("PR #1 duration = %s, want %s", got, want)
+		}
+		if polls := fake.Calls(githubtest.OpListRuns); len(polls) != 3 {
+			t.Fatalf("list-runs calls = %v, want 3", polls)
+		}
+	})
 }
 
 func TestRunPinsVerifiedHeadCommit(t *testing.T) {
 	t.Parallel()
 
-	fake := newGitHub(githubtest.PR{Number: 1, HeadSHA: "sha-verified", Checks: passing})
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(githubtest.PR{Number: 1, HeadSHA: "sha-verified", Checks: passing})
 
-	result, err := Run(context.Background(), fake, planOf(1), testRepo, testConfig(), nil, nil)
-	if err != nil || len(result.Merged()) != 1 {
-		t.Fatalf("Run() = %+v, %v", result, err)
-	}
-	if merges := fake.Calls(githubtest.OpMerge); len(merges) != 1 || merges[0].HeadSHA != "sha-verified" {
-		t.Fatalf("merge calls = %+v, want one pinned to sha-verified", merges)
-	}
+		result, err := Run(t.Context(), fake, planOf(1), testRepo, testConfig(), nil, nil)
+		if err != nil || len(result.Merged()) != 1 {
+			t.Fatalf("Run() = %+v, %v", result, err)
+		}
+		if merges := fake.Calls(githubtest.OpMerge); len(merges) != 1 || merges[0].HeadSHA != "sha-verified" {
+			t.Fatalf("merge calls = %+v, want one pinned to sha-verified", merges)
+		}
+	})
 }
 
 func TestRunStopsWhenHeadChangesAfterChecks(t *testing.T) {
@@ -594,29 +606,31 @@ func TestRunStopsWhenHeadChangesAfterChecks(t *testing.T) {
 func TestRunSkipFailedSetsAsidePRLocalFailures(t *testing.T) {
 	t.Parallel()
 
-	conflicting := openPR(3)
-	conflicting.Mergeable = "CONFLICTING"
-	fake := newGitHub(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}}}, openPR(2), conflicting)
-	cfg := testConfig()
-	cfg.SkipFailed = true
+	synctest.Test(t, func(t *testing.T) {
+		conflicting := openPR(3)
+		conflicting.Mergeable = "CONFLICTING"
+		fake := newGitHub(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}}}, openPR(2), conflicting)
+		cfg := testConfig()
+		cfg.SkipFailed = true
 
-	result, err := Run(context.Background(), fake, planOf(1, 2, 3), testRepo, cfg, nil, nil)
-	if !errors.Is(err, ErrExecutionFailed) || !strings.Contains(err.Error(), "2 PR(s) set aside after failing: #1, #3") {
-		t.Fatalf("error = %v, want set-aside summary", err)
-	}
-	if merges := fmt.Sprint(fake.Calls(githubtest.OpMerge)); merges != "[merge #2]" {
-		t.Fatalf("merge calls = %s, want [merge #2]", merges)
-	}
-	var failed []int
-	for _, pr := range result.FailedPRs() {
-		failed = append(failed, pr.Item.PR.Number)
-	}
-	if fmt.Sprint(failed) != "[1 3]" || len(result.Merged()) != 1 {
-		t.Fatalf("failed = %v, merged = %d; want [1 3] and 1", failed, len(result.Merged()))
-	}
-	if !errors.Is(result.FailedPRs()[0].Error, ErrCheckFailed) || !errors.Is(result.FailedPRs()[1].Error, ErrMergeConflict) {
-		t.Fatalf("failure errors = %v, %v", result.FailedPRs()[0].Error, result.FailedPRs()[1].Error)
-	}
+		result, err := Run(t.Context(), fake, planOf(1, 2, 3), testRepo, cfg, nil, nil)
+		if !errors.Is(err, ErrExecutionFailed) || !strings.Contains(err.Error(), "2 PR(s) set aside after failing: #1, #3") {
+			t.Fatalf("error = %v, want set-aside summary", err)
+		}
+		if merges := fmt.Sprint(fake.Calls(githubtest.OpMerge)); merges != "[merge #2]" {
+			t.Fatalf("merge calls = %s, want [merge #2]", merges)
+		}
+		var failed []int
+		for _, pr := range result.FailedPRs() {
+			failed = append(failed, pr.Item.PR.Number)
+		}
+		if fmt.Sprint(failed) != "[1 3]" || len(result.Merged()) != 1 {
+			t.Fatalf("failed = %v, merged = %d; want [1 3] and 1", failed, len(result.Merged()))
+		}
+		if !errors.Is(result.FailedPRs()[0].Error, ErrCheckFailed) || !errors.Is(result.FailedPRs()[1].Error, ErrMergeConflict) {
+			t.Fatalf("failure errors = %v, %v", result.FailedPRs()[0].Error, result.FailedPRs()[1].Error)
+		}
+	})
 }
 
 func TestRunSkipFailedStillStopsOnOtherFailures(t *testing.T) {
@@ -628,23 +642,27 @@ func TestRunSkipFailedStillStopsOnOtherFailures(t *testing.T) {
 	t.Run("approval rejected", func(t *testing.T) {
 		t.Parallel()
 
-		approveErr := errors.New("review not allowed")
-		fake := newGitHub(openPR(1), openPR(2))
-		fake.Fail(githubtest.OpApprove, 1, approveErr)
-		_, err := Run(context.Background(), fake, planOf(1, 2), testRepo, cfg, nil, nil)
-		if approvals := fmt.Sprint(fake.Calls(githubtest.OpApprove)); !errors.Is(err, approveErr) || approvals != "[approve #1]" {
-			t.Fatalf("error = %v, approvals = %s; want stop at #1", err, approvals)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			approveErr := errors.New("review not allowed")
+			fake := newGitHub(openPR(1), openPR(2))
+			fake.Fail(githubtest.OpApprove, 1, approveErr)
+			_, err := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, nil, nil)
+			if approvals := fmt.Sprint(fake.Calls(githubtest.OpApprove)); !errors.Is(err, approveErr) || approvals != "[approve #1]" {
+				t.Fatalf("error = %v, approvals = %s; want stop at #1", err, approvals)
+			}
+		})
 	})
 
 	t.Run("post-merge CI failed", func(t *testing.T) {
 		t.Parallel()
 
-		fake := newGitHub(openPR(1), openPR(2))
-		fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "failure"})
-		result, err := Run(context.Background(), fake, planOf(1, 2), testRepo, cfg, nil, nil)
-		if !errors.Is(err, ErrExecutionFailed) || len(result.Processed) != 1 {
-			t.Fatalf("error = %v, processed = %d; want stop after #1", err, len(result.Processed))
-		}
+		synctest.Test(t, func(t *testing.T) {
+			fake := newGitHub(openPR(1), openPR(2))
+			fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "failure"})
+			result, err := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, nil, nil)
+			if !errors.Is(err, ErrExecutionFailed) || len(result.Processed) != 1 {
+				t.Fatalf("error = %v, processed = %d; want stop after #1", err, len(result.Processed))
+			}
+		})
 	})
 }

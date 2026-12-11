@@ -183,16 +183,16 @@ func TestExecuteLeavesPostMergeCIFailureOutOfResumePlan(t *testing.T) {
 	}
 
 	for _, fragment := range []string{
-		"Merged: 0  Failed: #13\n",
-		"Not attempted: #10, #11\n",
+		"#13 Bump actions/checkout from 4.1.0 to 4.1.1 — merged, post-merge CI failed (",
+		"\nMerged: 0\nMerged, post-merge CI failed: #13\nNot attempted: #10, #11\n",
 		"Resume plan for 2 PR(s) written to ",
 	} {
 		if !strings.Contains(run.stdout, fragment) {
 			t.Fatalf("stdout missing %q:\n%s", fragment, run.stdout)
 		}
 	}
-	if strings.Contains(run.stdout, "listed first") {
-		t.Fatalf("resume note lists merged #13 as failed:\n%s", run.stdout)
+	if strings.Contains(run.stdout, "Failed:") || strings.Contains(run.stdout, "listed first") {
+		t.Fatalf("summary or resume note lists merged #13 as failed:\n%s", run.stdout)
 	}
 	if _, parsed := readResumePlan(t, dir); !reflect.DeepEqual(pickNumbers(parsed), []int{10, 11}) {
 		t.Fatalf("resume plan picks = %v, want [10 11]", pickNumbers(parsed))

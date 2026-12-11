@@ -28,7 +28,7 @@ Go CLI that discovers open Dependabot pull requests, plans a deterministic proce
 
 - Go style: `.github/instructions/go.instructions.md` (applies to `*.go`, `go.mod`, `go.sum`).
 - Errors wrapped with `fmt.Errorf("context: %w", err)`; logging via stdlib `log/slog` through `progress.NewLogger()`.
-- Tests: table-driven with `t.Parallel()`; `stubExecutor` records `gh` args and returns canned JSON (`internal/githubcli`); the in-memory `githubtest.GitHub` (`internal/githubtest`) stands in for GitHub in discovery, executor and `cmd` tests: describe its state, timed changes included, and assert on the calls it records; package-level `sleepFunc` is swapped in tests to avoid real delays; `cmd` tests run Cobra's `Execute()` with captured stdout.
+- Tests: table-driven with `t.Parallel()`; `stubExecutor` records `gh` args and returns canned JSON (`internal/githubcli`); the in-memory `githubtest.GitHub` (`internal/githubtest`) stands in for GitHub in discovery, executor and `cmd` tests: describe its state, timed changes included, and assert on the calls it records; executor tests run inside `synctest.Test` bubbles, where polls, grace periods, timeouts and the post-merge delay run on virtual time, so they assert exact durations; `cmd` tests run Cobra's `Execute()` with captured stdout.
 - Commits: Conventional Commits enforced by commitizen (`.cz.yaml`) via the pre-commit `commit-msg` hook. Version and CHANGELOG are managed by `cz bump` (GPG-signed annotated tags, `v$version` format).
 
 ## Gotchas

@@ -41,7 +41,8 @@ func (r *Result) Merged() []PRResult {
 	return r.with(OutcomeMerged)
 }
 
-// Failed returns the first failed PR, if any. Without SkipFailed it is the PR that stopped the run.
+// Failed returns the first PR that failed before merging, if any. Without SkipFailed it is the PR
+// that stopped the run, unless the run stopped on a PR whose post-merge CI failed.
 func (r *Result) Failed() *PRResult {
 	if failed := r.FailedPRs(); len(failed) > 0 {
 		return &failed[0]
@@ -49,9 +50,14 @@ func (r *Result) Failed() *PRResult {
 	return nil
 }
 
-// FailedPRs returns every PR that failed, before merging or in post-merge CI, in processing order.
+// FailedPRs returns every PR that failed before merging, in processing order.
 func (r *Result) FailedPRs() []PRResult {
-	return r.with(OutcomeFailed, OutcomeMergedPostMergeCIFailed)
+	return r.with(OutcomeFailed)
+}
+
+// MergedPostMergeCIFailed returns the PRs that merged but whose post-merge CI then failed.
+func (r *Result) MergedPostMergeCIFailed() []PRResult {
+	return r.with(OutcomeMergedPostMergeCIFailed)
 }
 
 func (r *Result) with(outcomes ...Outcome) []PRResult {

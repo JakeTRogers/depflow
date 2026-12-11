@@ -591,11 +591,11 @@ func TestExecuteCommandReportsPostMergeFailure(t *testing.T) {
 	if !errors.Is(err, executor.ErrExecutionFailed) {
 		t.Fatalf("error = %v, want ErrExecutionFailed", err)
 	}
-	if strings.Contains(stdout.String(), "#1 Bump alpha from 4.17.20 to 4.17.21 — merged") {
-		t.Fatalf("stdout = %q, want merged PR to be reported as failed after post-merge CI failure", stdout.String())
+	if !strings.Contains(stdout.String(), "#1 Bump alpha from 4.17.20 to 4.17.21 — merged, post-merge CI failed (") {
+		t.Fatalf("stdout = %q, want the PR reported as merged, post-merge CI failed", stdout.String())
 	}
-	if !strings.Contains(stdout.String(), "#1 Bump alpha from 4.17.20 to 4.17.21 — failed") {
-		t.Fatalf("stdout = %q, want failed PR summary", stdout.String())
+	if !strings.Contains(stdout.String(), "\nMerged: 0\nMerged, post-merge CI failed: #1\n") || strings.Contains(stdout.String(), "Failed:") {
+		t.Fatalf("stdout = %q, want the PR in its own totals line, not among the failed PRs", stdout.String())
 	}
 	if merges := operator.Calls(githubtest.OpMerge); len(merges) != 1 {
 		t.Fatalf("merge calls = %v, want one merge attempt", merges)

@@ -113,7 +113,7 @@ func TestBranchesFallBehindAndRebaseOnRequest(t *testing.T) {
 		}
 
 		fake.Push(1, "sha-pushed", []Check{{Name: "lint", Conclusion: "success"}})
-		fake.Rebase(2)
+		fake.DependabotRebase(2)
 		detail, _ = fake.ViewPullRequest(ctx, repository, 1)
 		want := []githubcli.StatusCheck{{Name: "lint", Status: "completed", Conclusion: "success"}}
 		if detail.HeadRefOid != "sha-pushed" || !reflect.DeepEqual(detail.StatusCheckRollup, want) {
@@ -133,10 +133,10 @@ func TestUnknownPRPanicsInSetup(t *testing.T) {
 
 	defer func() {
 		if recover() == nil {
-			t.Fatal("Rebase() of an unknown PR did not panic")
+			t.Fatal("DependabotRebase() of an unknown PR did not panic")
 		}
 	}()
-	New().Rebase(9)
+	New().DependabotRebase(9)
 }
 
 func TestMergeStartsPostMergeCIOnItsBase(t *testing.T) {
