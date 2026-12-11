@@ -40,6 +40,11 @@ const minPollInterval = 5 * time.Second
 // reports none, or whose branch was just updated, before trusting the reported check state.
 const checkRegistrationGrace = 30 * time.Second
 
+// rebaseAcknowledgementGrace is how long execute gives Dependabot to acknowledge a Dependabot
+// rebase request before the PR fails because Dependabot ignored it. Dependabot acknowledges a
+// request it accepts within seconds.
+const rebaseAcknowledgementGrace = time.Minute
+
 // postMergeRunGrace is how long execute waits for a merge commit to start any workflow run before
 // continuing with a warning; --require-post-merge-ci turns that into a failure instead.
 const postMergeRunGrace = 2 * time.Minute
@@ -150,11 +155,11 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 	execOpts.register(cmd, "include draft Dependabot PRs in execution")
 	cmd.Flags().BoolVar(&execOpts.admin, "admin", false, "bypass branch protection rules using GitHub admin privileges")
 	cmd.Flags().DurationVar(&execOpts.pollInterval, "poll-interval", 30*time.Second, "CI status polling interval")
-	cmd.Flags().DurationVar(&execOpts.checkTimeout, "check-timeout", 30*time.Minute, "maximum wait for CI checks per PR")
+	cmd.Flags().DurationVar(&execOpts.checkTimeout, "check-timeout", 30*time.Minute, "maximum wait for a PR's Dependabot rebase, and separately for its CI checks")
 	cmd.Flags().DurationVar(&execOpts.postMergeDelay, "post-merge-delay", 10*time.Second, "delay before checking post-merge CI")
 	cmd.Flags().DurationVar(&execOpts.postMergeTimeout, "post-merge-timeout", 30*time.Minute, "maximum wait for post-merge CI")
 	cmd.Flags().BoolVar(&execOpts.requirePostMerge, "require-post-merge-ci", false, "fail if a merge commit starts no workflow runs instead of continuing with a warning")
-	cmd.Flags().BoolVar(&execOpts.skipFailed, "skip-failed", false, "set aside a PR whose checks fail or time out, or that conflicts or cannot be rebased, and continue with the rest")
+	cmd.Flags().BoolVar(&execOpts.skipFailed, "skip-failed", false, "set aside a PR whose checks fail or time out, that conflicts, or whose Dependabot rebase is ignored or never lands, and continue with the rest")
 	cmd.Flags().BoolVar(&execOpts.showChecks, "show-checks", false, "show per-check pass/pending/fail detail while waiting")
 	cmd.Flags().BoolVar(&execOpts.showTiming, "show-timing", false, "show elapsed wait time and per-PR duration")
 
@@ -206,18 +211,19 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 	}
 
 	cfg := executor.Config{
-		MergeMethod:        method.Method,
-		Admin:              execOpts.admin,
-		PollInterval:       execOpts.pollInterval,
-		CheckTimeout:       execOpts.checkTimeout,
-		CheckGrace:         checkRegistrationGrace,
-		PostMergeDelay:     execOpts.postMergeDelay,
-		PostMergeTimeout:   execOpts.postMergeTimeout,
-		PostMergeGrace:     postMergeRunGrace,
-		RequirePostMergeCI: execOpts.requirePostMerge,
-		ShowChecks:         execOpts.showChecks,
-		ShowTiming:         execOpts.showTiming,
-		SkipFailed:         execOpts.skipFailed,
+		MergeMethod:                method.Method,
+		Admin:                      execOpts.admin,
+		PollInterval:               execOpts.pollInterval,
+		CheckTimeout:               execOpts.checkTimeout,
+		CheckGrace:                 checkRegistrationGrace,
+		RebaseAcknowledgementGrace: rebaseAcknowledgementGrace,
+		PostMergeDelay:             execOpts.postMergeDelay,
+		PostMergeTimeout:           execOpts.postMergeTimeout,
+		PostMergeGrace:             postMergeRunGrace,
+		RequirePostMergeCI:         execOpts.requirePostMerge,
+		ShowChecks:                 execOpts.showChecks,
+		ShowTiming:                 execOpts.showTiming,
+		SkipFailed:                 execOpts.skipFailed,
 	}
 
 	ui := progress.NewTracker(cmd.ErrOrStderr(), len(plan.Items))

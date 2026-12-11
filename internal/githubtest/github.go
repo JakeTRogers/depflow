@@ -40,7 +40,12 @@ const (
 	OpFirstCommits Op = "first-commits"
 	// OpListAlerts lists the repository's open Dependabot alerts.
 	OpListAlerts Op = "list-alerts"
+	// OpListReactions lists the reactions to a comment.
+	OpListReactions Op = "list-reactions"
 )
+
+// dependabotRebaseRequest is the comment that asks Dependabot for a Dependabot rebase.
+const dependabotRebaseRequest = "@dependabot rebase"
 
 // Call records one call the fake received.
 type Call struct {
@@ -60,6 +65,8 @@ type Call struct {
 	HeadSHA string
 	// Body is the comment CommentOnPR posts.
 	Body string
+	// CommentID is the comment ListCommentReactions reads.
+	CommentID int64
 	// Limit is the most PRs ListOpenPullRequests asks for.
 	Limit int
 	// Numbers are the PRs FirstCommitMessages asks about.
@@ -105,6 +112,20 @@ type PR struct {
 	BehindBy int
 	// Checks are the status checks every head commit of the PR runs, timed from its push.
 	Checks []Check
+	// RebaseResponse is how Dependabot answers a Dependabot rebase request on the PR.
+	RebaseResponse RebaseResponse
+}
+
+// RebaseResponse is how Dependabot answers a "@dependabot rebase" comment on an open PR. The zero
+// value acknowledges the request and rebases the branch at once.
+type RebaseResponse struct {
+	// Ignored makes Dependabot ignore the request: it neither acknowledges it nor rebases the branch.
+	Ignored bool
+	// AckAfter is how long after the comment Dependabot acknowledges it with a +1 reaction.
+	AckAfter time.Duration
+	// RebaseAfter is how long after the comment Dependabot rebases the branch, unless the PR is no
+	// longer open by then.
+	RebaseAfter time.Duration
 }
 
 // Check is a status check on a PR's head commit.
@@ -146,6 +167,8 @@ type GitHub struct {
 	changes      []change
 	onView       func(githubcli.PRDetail)
 	calls        []Call
+	// comments holds the reactions to each comment posted, by comment ID.
+	comments map[int64][]githubcli.Reaction
 }
 
 type failure struct {
@@ -177,6 +200,7 @@ func New() *GitHub {
 		postMergeCI: make(map[string][]Run),
 		failures:    make(map[failure]error),
 		hangs:       make(map[Op]bool),
+		comments:    make(map[int64][]githubcli.Reaction),
 	}
 }
 
@@ -224,6 +248,17 @@ func (g *GitHub) DependabotRebase(number int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pr(number).dependabotRebase()
+}
+
+// React adds a reaction with content from user to comment id, which must have been posted.
+func (g *GitHub) React(id int64, user, content string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	reactions, ok := g.comments[id]
+	if !ok {
+		panic(fmt.Sprintf("githubtest: no comment %d", id))
+	}
+	g.comments[id] = append(reactions, githubcli.Reaction{Content: content, User: user})
 }
 
 // Close closes PR number without merging it.
@@ -522,23 +557,53 @@ func (g *GitHub) ListWorkflowRuns(ctx context.Context, repository repo.Repositor
 	return runs, nil
 }
 
-// CommentOnPR posts body on PR number. Dependabot answers "@dependabot rebase" on an open PR with
-// a Dependabot rebase at once.
-func (g *GitHub) CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error {
+// CommentOnPR posts body on PR number and returns the new comment's ID; comments are numbered from
+// 1 in the order they are posted. Dependabot answers "@dependabot rebase" on an open PR as the
+// PR's RebaseResponse describes.
+func (g *GitHub) CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) (int64, error) {
 	if err := g.begin(ctx, Call{Op: OpComment, Repo: repository, Number: number, Body: body}); err != nil {
-		return err
+		return 0, err
 	}
 
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	pr, ok := g.prs[number]
 	if !ok {
-		return fmt.Errorf("no pull request #%d", number)
+		return 0, fmt.Errorf("no pull request #%d", number)
 	}
-	if body == "@dependabot rebase" && pr.State == "OPEN" {
-		pr.dependabotRebase()
+	id := int64(len(g.comments) + 1)
+	g.comments[id] = nil
+	if body != dependabotRebaseRequest || pr.State != "OPEN" || pr.RebaseResponse.Ignored {
+		return id, nil
 	}
-	return nil
+
+	now := time.Now()
+	g.changes = append(g.changes,
+		change{due: now.Add(pr.RebaseResponse.AckAfter), fn: func() { g.React(id, "dependabot[bot]", "+1") }},
+		change{due: now.Add(pr.RebaseResponse.RebaseAfter), fn: func() {
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if pr.State == "OPEN" {
+				pr.dependabotRebase()
+			}
+		}},
+	)
+	return id, nil
+}
+
+// ListCommentReactions lists the reactions to comment id as they stand now.
+func (g *GitHub) ListCommentReactions(ctx context.Context, repository repo.Repository, id int64) ([]githubcli.Reaction, error) {
+	if err := g.begin(ctx, Call{Op: OpListReactions, Repo: repository, CommentID: id}); err != nil {
+		return nil, err
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	reactions, ok := g.comments[id]
+	if !ok {
+		return nil, fmt.Errorf("no comment %d", id)
+	}
+	return slices.Clone(reactions), nil
 }
 
 // CompareBranches reports how far the open PR whose head branch is head is behind base.

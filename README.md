@@ -69,13 +69,13 @@ depflow plan --details
 Processes Dependabot PRs in planned order with a live progress display. By default, `execute` excludes major version updates and drafts, reports them before execution, and only processes the remaining plan. If every discovered PR is excluded, the command exits without mutating anything and prints `Nothing to do after applying filters.`. For each included PR the command:
 
 - Inspects PR state and branch comparison
-- Posts a `@dependabot rebase` comment and polls until the branch is updated if it is behind base
-- Waits for CI checks to pass by polling the status check rollup. GitHub registers checks for a new commit asynchronously, so a PR that reports no checks is given a 30-second grace period from when its head commit is first observed before depflow treats it as having no CI. The grace period restarts whenever the observed head changes; after a rebase or an observed head change, passing checks are not trusted until it has elapsed
+- Requests a Dependabot rebase if the branch is behind base: posts a `@dependabot rebase` comment and waits up to 1 minute for Dependabot to acknowledge it with a 👍 reaction. Dependabot sometimes ignores a request without any sign, so a PR whose request is not acknowledged within that minute fails at once instead of waiting out `--check-timeout`; a later run asks again. Once Dependabot acknowledges the request, depflow polls until the branch is up to date, for up to `--check-timeout`. depflow never falls back to GitHub's Update branch, which adds a commit Dependabot did not make, so Dependabot would stop managing the PR
+- Waits for CI checks to pass by polling the status check rollup. GitHub registers checks for a new commit asynchronously, so a PR that reports no checks is given a 30-second grace period from when its head commit is first observed before depflow treats it as having no CI. The grace period restarts whenever the observed head changes; after a Dependabot rebase or an observed head change, passing checks are not trusted until it has elapsed
 - Re-checks mergeability and branch state before merge, and stops if the head commit changed after its checks passed
 - Submits an approval review immediately before merge
 - Merges the PR using the selected method, pinned to the verified head commit (`gh pr merge --match-head-commit`), and deletes the head branch
 - Waits for post-merge CI for the merged commit on the base branch before proceeding to the next PR. GitHub-managed `dynamic` runs, such as Dependabot's own update jobs, are not treated as CI. If the merge commit starts no runs within 2 minutes (for example, because path filters skipped every workflow), depflow logs a warning and continues unless `--require-post-merge-ci` is set. This grace period applies even when recent run history contains no push-triggered runs, since that does not prove push workflows are absent
-- Stops on first failure and exits non-zero if any PR fails to process. With `--skip-failed`, a PR that fails for reasons of its own (failed or timed-out checks, a merge conflict, a rebase that never lands, a branch still behind, or a head commit that moved after CI) is set aside and the run continues; post-merge CI failures, merge-policy, approval, and merge rejections, API errors, and interrupts still stop it. The run still exits non-zero when any PR was set aside
+- Stops on first failure and exits non-zero if any PR fails to process. With `--skip-failed`, a PR that fails for reasons of its own (failed or timed-out checks, a merge conflict, a Dependabot rebase that Dependabot ignores or that never lands, a branch still behind, or a head commit that moved after CI) is set aside and the run continues; post-merge CI failures, merge-policy, approval, and merge rejections, API errors, and interrupts still stop it. The run still exits non-zero when any PR was set aside
 
 When execution stops early, whether from a failure or `SIGINT`/`SIGTERM`, the summary lists the PRs that were not attempted, and depflow writes a resume plan file to the system temporary directory. The file lists, in their original order, every PR that failed without merging (the one that stopped execution, or each one `--skip-failed` set aside) and every PR that was not attempted. It is also written after a `--skip-failed` run that set PRs aside, so they can be retried later. The printed `depflow execute --plan FILE` command repeats the `--repo`, `--config`, verbosity, merge-method, `--admin`, `--skip-failed`, timing, and CI flags you set, so the resumed run behaves the same way. On Windows, the hint explicitly targets PowerShell and quotes paths and flag values for that shell; elsewhere it uses POSIX shell syntax. Change a failed PR's line to `skip` to leave it out.
 
@@ -94,12 +94,12 @@ If the process receives `SIGINT` or `SIGTERM`, depflow cancels the active execut
 - `--include-drafts` — include draft Dependabot PRs in execution
 - `--admin` — bypass branch protection rules using GitHub admin privileges
 - `--poll-interval` — CI status polling interval (default: 30s, minimum: 5s)
-- `--check-timeout` — maximum wait for CI checks per PR (default: 30m, must be greater than `--poll-interval`)
+- `--check-timeout` — maximum wait for a PR's Dependabot rebase, and separately for its CI checks (default: 30m, must be greater than `--poll-interval`)
 - `--post-merge-delay` — delay before checking post-merge CI (default: 10s)
 - `--post-merge-timeout` — maximum wait for post-merge CI (default: 30m, must be greater than `--poll-interval`)
 - `--require-post-merge-ci` — fail when a merge commit starts no workflow runs, instead of continuing with a warning
-- `--skip-failed` — set aside a PR whose checks fail or time out, or that conflicts or cannot be rebased, and continue with the rest
-- `--show-checks` — show per-check pass/pending/fail detail on the progress line while waiting for CI, post-merge CI, and branch updates
+- `--skip-failed` — set aside a PR whose checks fail or time out, that conflicts, or whose Dependabot rebase is ignored or never lands, and continue with the rest
+- `--show-checks` — show per-check pass/pending/fail detail on the progress line while waiting for CI, post-merge CI, and Dependabot rebases
 - `--show-timing` — show elapsed wait time on the progress line and per-PR duration in the execution summary
 
 All execute duration flags must be greater than zero. `--poll-interval` must be at least 5 seconds. `--check-timeout` and `--post-merge-timeout` must be greater than `--poll-interval`.
@@ -296,8 +296,8 @@ depflow completion fish | source
 - `internal/dependabot/` — PR normalization (classify ecosystem, change kind, release impact, grouping, dependency type, dev-tooling signals)
 - `internal/planner/` — Deterministic ordering by release impact, then bucket, with tie-breaking by change kind, ecosystem, dependency name, title, and PR number
 - `internal/planfile/` — Renders and parses editable plan files (`pick`/`skip` lines) used by `plan -o`, `execute --edit`, and `execute --plan`
-- `internal/executor/` — Sequential PR processing loop with Operator interface (dependency injection), approval before merge, and polling helpers for CI checks, branch updates, and post-merge CI
-- `internal/githubcli/` — Thin `gh` CLI wrapper: list PRs and their first commit messages, view PR details, approve, merge, comment, compare branches, list workflow runs
+- `internal/executor/` — Sequential PR processing loop with Operator interface (dependency injection), approval before merge, and polling helpers for CI checks, Dependabot rebases, and post-merge CI
+- `internal/githubcli/` — Thin `gh` CLI wrapper: list PRs and their first commit messages, view PR details, approve, merge, comment and read a comment's reactions, compare branches, list workflow runs
 - `internal/config/` — Viper-backed preferences with global and host-qualified repository scopes, validation, inheritance, and guarded YAML persistence
 - `internal/progress/` — mpb-based live progress tracker with verbosity-controlled slog logger
 - `internal/terminal/` — Strips terminal control bytes from untrusted GitHub-sourced strings before they reach the terminal

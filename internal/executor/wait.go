@@ -3,6 +3,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -108,7 +109,7 @@ func summarizeChecks(checks []githubcli.StatusCheck) string {
 //
 // GitHub registers checks for a new head commit asynchronously, so an empty check list is only
 // treated as "no CI configured" once cfg.CheckGrace has elapsed since observing that head.
-// After a branch update, including a head change observed while polling, passing checks are not
+// After a Dependabot rebase, including a head change observed while polling, passing checks are not
 // trusted before the grace period either, so checks that register late are not skipped.
 func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool) (checkResult, error) {
 	start := time.Now()
@@ -336,45 +337,96 @@ func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA 
 	}
 }
 
-// waitForBranchUpdate polls CompareBranches until the PR branch is no longer behind its base.
-func (r runner) waitForBranchUpdate(ctx context.Context, base string, head string, number int) error {
+// dependabotRebaseRequest is the comment that asks Dependabot for a Dependabot rebase.
+const dependabotRebaseRequest = "@dependabot rebase"
+
+// acknowledgementCallAllowance is how long past cfg.RebaseAcknowledgementGrace a gh call may still
+// run while the Dependabot rebase request is unacknowledged. It leaves the poll that falls as the
+// grace period ends time to answer.
+const acknowledgementCallAllowance = 30 * time.Second
+
+// isAcknowledgement reports whether reactions hold Dependabot's acknowledgement of a Dependabot
+// rebase request: a +1 reaction from dependabot[bot].
+func isAcknowledgement(reactions []githubcli.Reaction) bool {
+	return slices.ContainsFunc(reactions, func(reaction githubcli.Reaction) bool {
+		return reaction.Content == "+1" && reaction.User == "dependabot[bot]"
+	})
+}
+
+// waitForDependabotRebase polls CompareBranches until the PR branch is no longer behind its base,
+// for up to cfg.CheckTimeout. Until Dependabot acknowledges the Dependabot rebase request, comment
+// requestID, each poll also reads the request's reactions, and one poll falls when
+// cfg.RebaseAcknowledgementGrace ends, however long the poll interval: a request still
+// unacknowledged then has been ignored, so the wait ends at once. A call that stalls before the
+// acknowledgement is cut off acknowledgementCallAllowance after the grace period and reported as a
+// failed call, since it leaves unknown whether Dependabot ignored the request.
+func (r runner) waitForDependabotRebase(ctx context.Context, base string, head string, number int, requestID int64) error {
 	start := time.Now()
-	r.progress.SetStatus(waitStatus(fmt.Sprintf("Waiting for branch update on PR #%d", number), r.cfg, start, ""))
+	status := fmt.Sprintf("Waiting for Dependabot rebase on PR #%d", number)
+	r.progress.SetStatus(waitStatus(status, r.cfg, start, ""))
 
 	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.CheckTimeout)
 	defer cancel()
+	// callCtx bounds the calls made while polling: more tightly than ctx until the acknowledgement.
+	callCtx, cancelCalls := context.WithTimeout(ctx, r.cfg.RebaseAcknowledgementGrace+acknowledgementCallAllowance)
+	defer cancelCalls()
 
 	timer := time.NewTimer(0)
 	stopTimer(timer)
 	defer stopTimer(timer)
 
-	for {
-		comparison, err := r.op.CompareBranches(ctx, r.repository, base, head)
-		if err != nil {
-			if parentErr := parentCtx.Err(); parentErr != nil {
-				return parentErr
-			}
-			if ctx.Err() != nil {
-				return fmt.Errorf("PR #%d: timed out waiting for branch update: %w", number, ErrBranchUpdateTimeout)
-			}
-			return fmt.Errorf("polling branch status for PR #%d: %w", number, err)
+	// failed reports err from a call made while polling: the parent's cancellation, the timeout, or
+	// the call's own failure, described by what.
+	failed := func(err error, what string) error {
+		if parentErr := parentCtx.Err(); parentErr != nil {
+			return parentErr
 		}
+		if ctx.Err() != nil {
+			return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseTimeout)
+		}
+		return fmt.Errorf("%s on PR #%d: %w", what, number, err)
+	}
 
+	acknowledged := false
+	for {
+		comparison, err := r.op.CompareBranches(callCtx, r.repository, base, head)
+		if err != nil {
+			return failed(err, "polling branch status")
+		}
 		if comparison.BehindBy == 0 {
 			r.log.Info("branch up to date", "number", number)
 			return nil
 		}
 
-		r.progress.SetStatus(waitStatus(fmt.Sprintf("Waiting for branch update on PR #%d", number), r.cfg, start, fmt.Sprintf("behind by %d commit(s)", comparison.BehindBy)))
-		r.log.Debug("branch still behind, waiting for update", "number", number, "behind_by", comparison.BehindBy)
-		resetTimer(timer, r.cfg.PollInterval)
+		if !acknowledged {
+			reactions, err := r.op.ListCommentReactions(callCtx, r.repository, requestID)
+			if err != nil {
+				return failed(err, "reading reactions to the Dependabot rebase request")
+			}
+			acknowledged = isAcknowledgement(reactions)
+			switch {
+			case acknowledged:
+				callCtx = ctx
+				r.log.Info("Dependabot acknowledged the Dependabot rebase request", "number", number)
+			case time.Since(start) >= r.cfg.RebaseAcknowledgementGrace:
+				return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseIgnored)
+			}
+		}
+
+		r.progress.SetStatus(waitStatus(status, r.cfg, start, fmt.Sprintf("behind by %d commit(s)", comparison.BehindBy)))
+		r.log.Debug("branch still behind, waiting for Dependabot rebase", "number", number, "behind_by", comparison.BehindBy, "acknowledged", acknowledged)
+		delay := r.cfg.PollInterval
+		if !acknowledged {
+			delay = min(delay, r.cfg.RebaseAcknowledgementGrace-time.Since(start))
+		}
+		resetTimer(timer, delay)
 
 		select {
 		case <-parentCtx.Done():
 			return parentCtx.Err()
 		case <-ctx.Done():
-			return fmt.Errorf("PR #%d: timed out waiting for branch update: %w", number, ErrBranchUpdateTimeout)
+			return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseTimeout)
 		case <-timer.C:
 		}
 	}

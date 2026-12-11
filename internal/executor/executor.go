@@ -22,7 +22,8 @@ type Operator interface {
 	MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method merge.Method, headSHA string) error
 	CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method merge.Method) error
 	ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (githubcli.MergeCapabilities, error)
-	CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error
+	CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) (int64, error)
+	ListCommentReactions(ctx context.Context, repository repo.Repository, commentID int64) ([]githubcli.Reaction, error)
 	ListWorkflowRuns(ctx context.Context, repository repo.Repository, branch string) ([]githubcli.WorkflowRun, error)
 	CompareBranches(ctx context.Context, repository repo.Repository, base string, head string) (githubcli.BranchComparison, error)
 }
@@ -47,9 +48,13 @@ type Config struct {
 	CheckTimeout time.Duration
 	// CheckGrace is how long a PR with no reported checks, or a just-updated branch, is given
 	// for GitHub to register checks before the reported state is trusted.
-	CheckGrace       time.Duration
-	PostMergeDelay   time.Duration
-	PostMergeTimeout time.Duration
+	CheckGrace time.Duration
+	// RebaseAcknowledgementGrace is how long Dependabot is given to acknowledge a Dependabot rebase
+	// request before the request counts as ignored. When it is zero, a request Dependabot has not
+	// acknowledged by the first poll counts as ignored.
+	RebaseAcknowledgementGrace time.Duration
+	PostMergeDelay             time.Duration
+	PostMergeTimeout           time.Duration
 	// PostMergeGrace is how long to wait for a merge commit to start any workflow run before
 	// continuing with a warning, unless RequirePostMergeCI is set.
 	PostMergeGrace     time.Duration
@@ -65,7 +70,7 @@ type Config struct {
 // set it aside. Policy, permission, and API errors, and post-merge CI failures that leave the
 // base branch broken, still stop the run.
 func isPRLocalFailure(err error) bool {
-	for _, target := range []error{ErrCheckFailed, ErrCheckTimeout, ErrBranchUpdateTimeout, ErrBranchBehind, ErrHeadChanged, ErrMergeConflict} {
+	for _, target := range []error{ErrCheckFailed, ErrCheckTimeout, ErrDependabotRebaseIgnored, ErrDependabotRebaseTimeout, ErrBranchBehind, ErrHeadChanged, ErrMergeConflict} {
 		if errors.Is(err, target) {
 			return true
 		}
@@ -168,8 +173,8 @@ func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
 	}
 	// Merge guards: this check and the one before approval repeat the merge preflight's policy
 	// check for every PR, the first included, because permissions and merge-queue settings can
-	// change during a run; neither duplicates the preflight. This one runs before the branch is
-	// updated.
+	// change during a run; neither duplicates the preflight. This one runs before any Dependabot
+	// rebase is requested.
 	if err := r.op.CheckMergeAllowed(ctx, r.repository, number, r.cfg.MergeMethod); err != nil {
 		return failure(number, err, executionFailure(number, err))
 	}
@@ -182,13 +187,16 @@ func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
 
 	rebased := comparison.BehindBy > 0
 	if rebased {
-		r.log.Info("branch behind base, requesting rebase", "number", number, "behind_by", comparison.BehindBy)
-		r.progress.SetStatus(fmt.Sprintf("Requesting rebase for PR #%d", number))
-		if err := r.op.CommentOnPR(ctx, r.repository, number, "@dependabot rebase"); err != nil {
-			return failure(number, err, fmt.Errorf("requesting rebase for PR #%d: %w", number, err))
+		r.log.Info("branch behind base, requesting Dependabot rebase", "number", number, "behind_by", comparison.BehindBy)
+		r.progress.SetStatus(fmt.Sprintf("Requesting Dependabot rebase on PR #%d", number))
+		commentID, err := r.op.CommentOnPR(ctx, r.repository, number, dependabotRebaseRequest)
+		if err != nil {
+			// CommentOnPR's error already names the PR.
+			return failure(number, err, fmt.Errorf("requesting Dependabot rebase: %w", err))
 		}
-		if err := r.waitForBranchUpdate(ctx, detail.BaseRefName, detail.HeadRefName, number); err != nil {
-			return failure(number, err, fmt.Errorf("waiting for rebase on PR #%d: %w", number, err))
+		// The wait's errors already name the PR.
+		if err := r.waitForDependabotRebase(ctx, detail.BaseRefName, detail.HeadRefName, number, commentID); err != nil {
+			return failure(number, err, err)
 		}
 	}
 
@@ -228,7 +236,7 @@ func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
 		return failure(number, err, fmt.Errorf("final branch comparison for PR #%d: %w", number, err))
 	}
 	if comparison.BehindBy > 0 {
-		behindErr := fmt.Errorf("PR #%d: branch still %d commit(s) behind base after update: %w", number, comparison.BehindBy, ErrBranchBehind)
+		behindErr := fmt.Errorf("PR #%d: branch %d commit(s) behind base just before merge: %w", number, comparison.BehindBy, ErrBranchBehind)
 		return failure(number, behindErr, executionFailure(number, behindErr))
 	}
 	// The second merge guard: the CI wait above can last until cfg.CheckTimeout, so the merge

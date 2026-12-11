@@ -132,7 +132,8 @@ type Client interface {
 	MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method merge.Method, headSHA string) error
 	ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (MergeCapabilities, error)
 	CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method merge.Method) error
-	CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error
+	CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) (int64, error)
+	ListCommentReactions(ctx context.Context, repository repo.Repository, commentID int64) ([]Reaction, error)
 	ListWorkflowRuns(ctx context.Context, repository repo.Repository, branch string) ([]WorkflowRun, error)
 	CompareBranches(ctx context.Context, repository repo.Repository, base string, head string) (BranchComparison, error)
 	ResolveRepo(ctx context.Context) (repo.Repository, error)
