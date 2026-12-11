@@ -5,22 +5,23 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/JakeTRogers/depflow/internal/config"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // MergePullRequest merges the PR using the selected method and deletes the head branch. A
 // non-empty headSHA makes GitHub reject the merge if the head commit has moved since it was
 // verified.
-func (c *client) MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method, headSHA string) error {
-	if err := config.ValidateMethod(method); err != nil {
-		return err
+func (c *client) MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method merge.Method, headSHA string) error {
+	if method.IsZero() {
+		return fmt.Errorf("merging pull request #%d: %w", number, errNoMergeMethod)
 	}
 	args := []string{
 		"pr",
 		"merge",
 		strconv.Itoa(number),
-		"--" + method,
+		// gh pr merge names each merge method's flag after the method.
+		"--" + method.String(),
 		"--delete-branch",
 	}
 	if headSHA != "" {

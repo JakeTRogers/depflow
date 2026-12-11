@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/JakeTRogers/depflow/internal/config"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
@@ -60,7 +61,7 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var output any = map[string]string{config.MergeMethod: value.Value}
+			var output any = map[string]string{config.MergeMethod: value.Method.String()}
 			if showOrigin {
 				output = map[string]any{"path": path, "scope": scopeName(repository), config.MergeMethod: value}
 			}
@@ -99,7 +100,7 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return printLine(cmd.OutOrStdout(), value.Value)
+			return printLine(cmd.OutOrStdout(), value.Method.String())
 		},
 	}
 	set := &cobra.Command{
@@ -188,18 +189,23 @@ func configCompletions(cmd *cobra.Command, args []string, _ string) ([]string, c
 		return []string{cobra.CompletionWithDesc(config.MergeMethod, "preferred PR merge method")}, cobra.ShellCompDirectiveNoFileComp
 	}
 	if cmd.Name() == "set" && len(args) == 1 && args[0] == config.MergeMethod {
-		return mergeMethodCandidates([]string{"merge", "squash", "rebase"}), cobra.ShellCompDirectiveNoFileComp
+		return mergeMethodCandidates(merge.Methods()), cobra.ShellCompDirectiveNoFileComp
 	}
 	return nil, cobra.ShellCompDirectiveNoFileComp
 }
 
-func mergeMethodCandidates(methods []string) []string {
+// mergeMethodDescriptions describe each merge method in shell completions.
+var mergeMethodDescriptions = map[merge.Method]string{
+	merge.Merge():  "Create a merge commit",
+	merge.Squash(): "Squash and merge",
+	merge.Rebase(): "Rebase and merge",
+}
+
+func mergeMethodCandidates(methods []merge.Method) []string {
 	var candidates []string
-	for _, entry := range []struct{ name, description string }{
-		{"merge", "Create a merge commit"}, {"squash", "Squash and merge"}, {"rebase", "Rebase and merge"},
-	} {
-		if slices.Contains(methods, entry.name) {
-			candidates = append(candidates, cobra.CompletionWithDesc(entry.name, entry.description))
+	for _, method := range merge.Methods() {
+		if slices.Contains(methods, method) {
+			candidates = append(candidates, cobra.CompletionWithDesc(method.String(), mergeMethodDescriptions[method]))
 		}
 	}
 	return candidates

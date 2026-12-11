@@ -17,6 +17,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/githubtest"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
@@ -59,10 +60,12 @@ func planOf(numbers ...int) planner.Plan {
 	return newTestPlan(prs...)
 }
 
-// testConfig polls every ten seconds and gives each wait ten minutes, with no grace periods. Tests
-// run on a testing/synctest bubble's virtual clock, so the durations cost no real time.
+// testConfig merges with a merge commit, polls every ten seconds and gives each wait ten minutes,
+// with no grace periods. Tests run on a testing/synctest bubble's virtual clock, so the durations
+// cost no real time.
 func testConfig() Config {
 	return Config{
+		MergeMethod:      merge.MustParseMethod("merge"),
 		PollInterval:     10 * time.Second,
 		CheckTimeout:     10 * time.Minute,
 		PostMergeDelay:   5 * time.Second,
@@ -114,17 +117,34 @@ func TestMergeMethodsPostMergeCI(t *testing.T) {
 				fake := newGitHub(openPR(1), openPR(2))
 				fake.AddRun("main", githubtest.Run{Name: "CI", Conclusion: "failure", HeadSHA: "old-pr-head"})
 				cfg := testConfig()
-				cfg.MergeMethod = method
+				cfg.MergeMethod = merge.MustParseMethod(method)
 				result, err := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, nil, nil)
 				var methods []string
-				for _, merge := range fake.Calls(githubtest.OpMerge) {
-					methods = append(methods, merge.Method)
+				for _, call := range fake.Calls(githubtest.OpMerge) {
+					methods = append(methods, call.Method.String())
 				}
 				if err != nil || len(result.Merged()) != 2 || strings.Join(methods, ",") != method+","+method {
 					t.Fatalf("%+v, %v, methods=%v", result, err, methods)
 				}
 			})
 		})
+	}
+}
+
+func TestRunNeedsAMergeMethod(t *testing.T) {
+	t.Parallel()
+	fake := newGitHub(openPR(1))
+	cfg := testConfig()
+	cfg.MergeMethod = merge.Method{}
+	result, err := Run(t.Context(), fake, planOf(1), testRepo, cfg, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "no merge method") {
+		t.Fatalf("Run error = %v, want no merge method error", err)
+	}
+	if calls := fake.Calls(); len(calls) != 0 {
+		t.Fatalf("calls = %v, want none for the zero merge method", calls)
+	}
+	if result == nil || len(result.Processed) != 0 {
+		t.Fatalf("result = %+v, want an empty result", result)
 	}
 }
 

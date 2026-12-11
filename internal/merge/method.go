@@ -7,14 +7,20 @@ import (
 )
 
 // Method is a merge method: how GitHub combines a pull request into its base branch, by a merge
-// commit, a squash, or a rebase. Only ParseMethod and Methods make one, so every non-zero Method is
-// valid. The zero Method names none, and is an error wherever a merge method is needed.
+// commit, a squash, or a rebase. Only ParseMethod, Methods, Merge, Squash and Rebase make one, each
+// a copy of the parser's own table, so every non-zero Method is valid. The zero Method names none,
+// and is an error wherever a merge method is needed.
 type Method struct {
 	name string
 }
 
-// methods are the merge methods GitHub offers.
-var methods = []Method{{"merge"}, {"squash"}, {"rebase"}}
+// The merge methods GitHub offers; methods lists them in the order GitHub does.
+var (
+	mergeCommit = Method{"merge"}
+	squash      = Method{"squash"}
+	rebase      = Method{"rebase"}
+	methods     = []Method{mergeCommit, squash, rebase}
+)
 
 // ParseMethod reads a merge method's name: merge, squash, or rebase, spelled exactly.
 func ParseMethod(s string) (Method, error) {
@@ -29,6 +35,21 @@ func ParseMethod(s string) (Method, error) {
 // Methods returns every merge method, in the order GitHub lists them: merge, squash, rebase.
 func Methods() []Method {
 	return slices.Clone(methods)
+}
+
+// Merge returns the merge method that combines a pull request by a merge commit.
+func Merge() Method {
+	return mergeCommit
+}
+
+// Squash returns the merge method that squashes a pull request's commits into one.
+func Squash() Method {
+	return squash
+}
+
+// Rebase returns the merge method that rebases a pull request's commits onto the base branch.
+func Rebase() Method {
+	return rebase
 }
 
 // MustParseMethod is like ParseMethod but panics on an invalid merge method. It is intended for

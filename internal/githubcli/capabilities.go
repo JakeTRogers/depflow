@@ -9,27 +9,34 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/JakeTRogers/depflow/internal/config"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // MergeCapabilities lists repository-wide enabled methods, not branch permissions.
 type MergeCapabilities struct {
 	Repo    repo.Repository
-	Methods []string
+	Methods []merge.Method
 }
+
+// errNoMergeMethod rejects the zero merge.Method, which names no way to merge.
+var errNoMergeMethod = errors.New("no merge method given")
 
 // ErrMergeQueueUnsupported marks a known queue policy rather than a lookup failure.
 var ErrMergeQueueUnsupported = errors.New("queue-managed merging is not supported by depflow (including --admin)")
 
 // MethodNotAllowedError reports a repository preference conflict.
 type MethodNotAllowedError struct {
-	Method       string
+	Method       merge.Method
 	Capabilities MergeCapabilities
 }
 
 func (err *MethodNotAllowedError) Error() string {
-	allowed := strings.Join(err.Capabilities.Methods, ", ")
+	names := make([]string, 0, len(err.Capabilities.Methods))
+	for _, method := range err.Capabilities.Methods {
+		names = append(names, method.String())
+	}
+	allowed := strings.Join(names, ", ")
 	if allowed == "" {
 		allowed = "none"
 	}
@@ -37,9 +44,9 @@ func (err *MethodNotAllowedError) Error() string {
 }
 
 // Require rejects methods that the repository explicitly disables.
-func (caps MergeCapabilities) Require(method string) error {
-	if err := config.ValidateMethod(method); err != nil {
-		return err
+func (caps MergeCapabilities) Require(method merge.Method) error {
+	if method.IsZero() {
+		return errNoMergeMethod
 	}
 	if !slices.Contains(caps.Methods, method) {
 		return &MethodNotAllowedError{Method: method, Capabilities: caps}
@@ -62,13 +69,15 @@ func (response capabilityResponse) capabilities() (MergeCapabilities, error) {
 	if response.MergeCommitAllowed == nil || response.SquashMergeAllowed == nil || response.RebaseMergeAllowed == nil {
 		return MergeCapabilities{}, errors.New("GitHub returned incomplete merge capabilities")
 	}
+	enabled := map[merge.Method]bool{
+		merge.Merge():  *response.MergeCommitAllowed,
+		merge.Squash(): *response.SquashMergeAllowed,
+		merge.Rebase(): *response.RebaseMergeAllowed,
+	}
 	caps := MergeCapabilities{Repo: repository}
-	for _, entry := range []struct {
-		name    string
-		allowed bool
-	}{{"merge", *response.MergeCommitAllowed}, {"squash", *response.SquashMergeAllowed}, {"rebase", *response.RebaseMergeAllowed}} {
-		if entry.allowed {
-			caps.Methods = append(caps.Methods, entry.name)
+	for _, method := range merge.Methods() {
+		if enabled[method] {
+			caps.Methods = append(caps.Methods, method)
 		}
 	}
 	return caps, nil
@@ -90,7 +99,10 @@ func (c *client) ReadMergeCapabilities(ctx context.Context, repository repo.Repo
 }
 
 // CheckMergeAllowed refreshes repository permissions and rejects queue-managed PRs.
-func (c *client) CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method string) error {
+func (c *client) CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method merge.Method) error {
+	if method.IsZero() {
+		return fmt.Errorf("checking merge policy for PR #%d: %w", number, errNoMergeMethod)
+	}
 	args, err := apiArgs(repository, graphqlEndpoint)
 	if err != nil {
 		return fmt.Errorf("checking merge policy for PR #%d: %w", number, err)

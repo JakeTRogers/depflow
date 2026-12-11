@@ -10,6 +10,7 @@ import (
 
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
@@ -17,7 +18,7 @@ import (
 
 func mergeMethodCompletions(deps commandDeps, opts *commandOptions) func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 	return func(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
-		methods := []string{"merge", "squash", "rebase"}
+		methods := merge.Methods()
 		if target, err := targetRepository(deps, opts); err == nil && deps.operator != nil {
 			ctx, cancel := context.WithTimeout(cmd.Context(), 500*time.Millisecond)
 			defer cancel()
@@ -47,7 +48,7 @@ func prepareMerge(cmd *cobra.Command, deps commandDeps, execOpts *executeOptions
 	if err != nil {
 		return config.Value{}, repository, err
 	}
-	if err := printLine(cmd.ErrOrStderr(), fmt.Sprintf("Merge method: %s (%s)", method.Value, sanitize(method.Source))); err != nil {
+	if err := printLine(cmd.ErrOrStderr(), fmt.Sprintf("Merge method: %s (%s)", method.Method, sanitize(method.Source))); err != nil {
 		return method, repository, err
 	}
 	if capabilityErr != nil {
@@ -56,14 +57,14 @@ func prepareMerge(cmd *cobra.Command, deps commandDeps, execOpts *executeOptions
 		}
 		return method, repository, printLine(cmd.ErrOrStderr(), "Warning: merge policy unverified; repository preferences may be unresolved: "+sanitize(capabilityErr.Error()))
 	}
-	if err := caps.Require(method.Value); err != nil {
+	if err := caps.Require(method.Method); err != nil {
 		return method, repository, mergePreflightError(method, err)
 	}
-	if err := printLine(cmd.ErrOrStderr(), "Repository-enabled methods: "+strings.Join(caps.Methods, ", ")+" (branch rules still apply)"); err != nil {
+	if err := printLine(cmd.ErrOrStderr(), "Repository-enabled methods: "+joinMethods(caps.Methods)+" (branch rules still apply)"); err != nil {
 		return method, repository, err
 	}
 	for _, item := range plan.Items {
-		if err := deps.operator.CheckMergeAllowed(cmd.Context(), repository, item.PR.Number, method.Value); err != nil {
+		if err := deps.operator.CheckMergeAllowed(cmd.Context(), repository, item.PR.Number, method.Method); err != nil {
 			if execOpts.dryRun {
 				if _, isMethodNotAllowed := errors.AsType[*githubcli.MethodNotAllowedError](err); !isMethodNotAllowed && !errors.Is(err, githubcli.ErrMergeQueueUnsupported) && !errors.Is(err, context.Canceled) {
 					if err := printLine(cmd.ErrOrStderr(), "Warning: merge policy unverified: "+sanitize(err.Error())); err != nil {
@@ -83,4 +84,13 @@ func mergePreflightError(method config.Value, err error) error {
 		return fmt.Errorf("%s: %w; no pull requests were modified; rerun the same command with --merge-method %s, preserving its filters and plan arguments", method.Source, err, conflict.Capabilities.Methods[0])
 	}
 	return fmt.Errorf("%s: %w; no pull requests were modified", method.Source, err)
+}
+
+// joinMethods lists methods by name, separated by commas.
+func joinMethods(methods []merge.Method) string {
+	names := make([]string, 0, len(methods))
+	for _, method := range methods {
+		names = append(names, method.String())
+	}
+	return strings.Join(names, ", ")
 }

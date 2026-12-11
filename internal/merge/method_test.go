@@ -85,6 +85,23 @@ func TestMethodsListsEveryMethodInGitHubsOrder(t *testing.T) {
 	}
 }
 
+func TestNamedMethodsEqualTheParsedOnes(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		method Method
+		name   string
+	}{
+		{Merge(), "merge"},
+		{Squash(), "squash"},
+		{Rebase(), "rebase"},
+	} {
+		if parsed := MustParseMethod(test.name); test.method != parsed {
+			t.Fatalf("method = %q, want it to equal the parsed %q", test.method, parsed)
+		}
+	}
+}
+
 func TestMethodMarshalsAsItsName(t *testing.T) {
 	t.Parallel()
 

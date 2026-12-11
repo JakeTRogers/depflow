@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
@@ -52,7 +53,7 @@ type Call struct {
 	// Base is the base branch CompareBranches compares against.
 	Base string
 	// Method is the merge method CheckMergeAllowed checks or MergePullRequest uses.
-	Method string
+	Method merge.Method
 	// Admin reports whether MergePullRequest asked for an admin merge.
 	Admin bool
 	// HeadSHA is the head commit MergePullRequest is pinned to.
@@ -441,7 +442,7 @@ func (g *GitHub) ViewPullRequest(ctx context.Context, repository repo.Repository
 }
 
 // CheckMergeAllowed passes unless Fail says otherwise.
-func (g *GitHub) CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method string) error {
+func (g *GitHub) CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method merge.Method) error {
 	return g.begin(ctx, Call{Op: OpCheckMergeAllowed, Repo: repository, Number: number, Method: method})
 }
 
@@ -456,7 +457,7 @@ func (g *GitHub) ReadMergeCapabilities(ctx context.Context, repository repo.Repo
 	if g.capabilities != nil {
 		return *g.capabilities, nil
 	}
-	return githubcli.MergeCapabilities{Repo: repository, Methods: []string{"merge", "squash", "rebase"}}, nil
+	return githubcli.MergeCapabilities{Repo: repository, Methods: merge.Methods()}, nil
 }
 
 // ApprovePullRequest approves PR number.
@@ -475,7 +476,7 @@ func (g *GitHub) ApprovePullRequest(ctx context.Context, repository repo.Reposit
 
 // MergePullRequest merges open PR number, as long as its head is still headSHA when that is set,
 // and starts its base branch's post-merge CI for the merge commit pr-<number>-merge.
-func (g *GitHub) MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method, headSHA string) error {
+func (g *GitHub) MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method merge.Method, headSHA string) error {
 	if err := g.begin(ctx, Call{Op: OpMerge, Repo: repository, Number: number, Method: method, Admin: admin, HeadSHA: headSHA}); err != nil {
 		return err
 	}

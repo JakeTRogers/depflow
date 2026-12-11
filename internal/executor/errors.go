@@ -21,3 +21,6 @@ var (
 	// ErrPostMergeTimeout indicates waiting for post-merge CI exceeded the configured timeout.
 	ErrPostMergeTimeout = errors.New("post-merge CI timeout exceeded")
 )
+
+// errNoMergeMethod rejects the zero merge.Method, which names no way to merge.
+var errNoMergeMethod = errors.New("no merge method given")

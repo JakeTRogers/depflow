@@ -14,6 +14,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/githubtest"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
@@ -67,7 +68,7 @@ func TestExecuteMergePreferences(t *testing.T) {
 						t.Fatal(run.err)
 					}
 					merges := operator.Calls(githubtest.OpMerge)
-					if len(merges) != 1 || merges[0].Method != test.want || !strings.Contains(run.stderr, test.source) {
+					if len(merges) != 1 || merges[0].Method.String() != test.want || !strings.Contains(run.stderr, test.source) {
 						t.Fatalf("merges=%+v, stderr=%s", merges, run.stderr)
 					}
 				})
@@ -91,7 +92,7 @@ func TestMergePreflightFailures(t *testing.T) {
 		want                     string
 		dryOK                    bool
 	}{
-		{"disabled", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []string{"squash"}}, nil, nil, "--merge-method squash", false},
+		{"disabled", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []merge.Method{merge.MustParseMethod("squash")}}, nil, nil, "--merge-method squash", false},
 		{"none", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost)}, nil, nil, "methods: none", false},
 		{"lookup", nil, errors.New("offline"), nil, "offline", true},
 		{"queue", nil, nil, githubcli.ErrMergeQueueUnsupported, "queue-managed", false},
@@ -143,8 +144,8 @@ func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	conflict := &githubcli.MethodNotAllowedError{
-		Method:       "merge",
-		Capabilities: githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []string{"squash"}},
+		Method:       merge.MustParseMethod("merge"),
+		Capabilities: githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []merge.Method{merge.MustParseMethod("squash")}},
 	}
 	for _, test := range []struct {
 		name               string
@@ -197,11 +198,11 @@ func TestMergeCompletion(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name       string
-		methods    []string
+		methods    []merge.Method
 		fail, wait bool
 		want       []string
 	}{
-		{"restricted", []string{"squash"}, false, false, []string{"squash"}},
+		{"restricted", []merge.Method{merge.MustParseMethod("squash")}, false, false, []string{"squash"}},
 		{"none", nil, false, false, nil},
 		{"offline", nil, true, false, []string{"merge", "squash", "rebase"}},
 		{"timeout", nil, false, true, []string{"merge", "squash", "rebase"}},
