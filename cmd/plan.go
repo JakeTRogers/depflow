@@ -8,21 +8,18 @@ import (
 	"os"
 	"strings"
 	"text/tabwriter"
-	"time"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/internal/selection"
 	"github.com/spf13/cobra"
 )
 
 type planOptions struct {
-	changeKind    []string
-	includeDrafts bool
-	details       bool
-	output        string
-	force         bool
+	defaultFilterFlags
+	details bool
+	output  string
+	force   bool
 }
 
 func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
@@ -39,7 +36,7 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if planOpts.force && (planOpts.output == "" || planOpts.output == "-") {
 				return errors.New("--force only applies when writing a plan file with --output FILE")
 			}
-			changeKinds, err := parseChangeKinds(planOpts.changeKind)
+			criteria, err := planOpts.criteria(cmd, opts)
 			if err != nil {
 				return err
 			}
@@ -48,7 +45,7 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return err
 			}
 
-			prs, err := discover(cmd.Context(), deps, opts, target)
+			prs, repository, err := discover(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}
@@ -56,13 +53,12 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return err
 			}
 
+			selected := selection.Select(prs, criteria)
 			if planOpts.output != "" {
-				return writePlanFile(cmd, deps, opts, target, prs, changeKinds, planOpts)
+				return writePlanFile(cmd, deps, opts, repository, selected, planOpts)
 			}
 
-			filterOpts := buildFilterOptions(opts, changeKinds, planOpts.includeDrafts, true)
-			included, excluded := dependabot.Filter(prs, filterOpts)
-			plan, overLimit := limitPlan(planner.Build(included), opts)
+			plan, excluded := selected.Plan, selected.Excluded
 			if len(plan.Items) == 0 && len(excluded) == 0 {
 				if _, err := fmt.Fprintln(cmd.OutOrStdout(), noOpenDependabotPRsMessage); err != nil {
 					return fmt.Errorf("writing plan output: %w", err)
@@ -89,20 +85,16 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				}
 			}
 
-			if len(overLimit) > 0 {
+			if len(selected.Deferred) > 0 {
 				if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 					return fmt.Errorf("writing plan output spacing: %w", err)
 				}
 			}
-			return writeLimitNotice(cmd.OutOrStdout(), len(overLimit), opts)
+			return writeLimitNotice(cmd.OutOrStdout(), len(selected.Deferred), opts.limit)
 		},
 	}
 
-	cmd.Flags().StringSliceVar(&planOpts.changeKind, "change-kind", defaultChangeKindValues, "include only these change kinds: patch, minor, major, unknown, or all")
-	if err := cmd.RegisterFlagCompletionFunc("change-kind", changeKindCompletions); err != nil {
-		panic(err)
-	}
-	cmd.Flags().BoolVar(&planOpts.includeDrafts, "include-drafts", false, "include draft Dependabot PRs in planning")
+	planOpts.register(cmd, "include draft Dependabot PRs in planning")
 	cmd.Flags().BoolVar(&planOpts.details, "details", false, "show full titles, classification signals, reasons, and URLs instead of the compact table")
 	cmd.Flags().StringVarP(&planOpts.output, "output", "o", "", "write an editable plan `FILE` for depflow execute --plan (- for stdout)")
 	cmd.Flags().BoolVar(&planOpts.force, "force", false, "overwrite an existing --output file")
@@ -208,31 +200,30 @@ func writePlannedPR(writer io.Writer, index int, item planner.PlannedPR) error {
 	return nil
 }
 
-// writePlanFile saves an editable plan for target, or for the repository gh infers when target is
-// zero, to planOpts.output ("-" for stdout). Status messages go to stderr when the plan itself is
-// written to stdout.
-func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, prs []dependabot.PR, changeKinds []dependabot.ChangeKind, planOpts *planOptions) error {
+// writePlanFile saves selected as an editable plan for discovered, the repository discovery found
+// its PRs in, to planOpts.output ("-" for stdout). Only when discovered is zero does it ask gh for
+// the current repository. Status messages go to stderr when the plan itself is written to stdout.
+func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, discovered repo.Repository, selected selection.Result, planOpts *planOptions) error {
 	toStdout := planOpts.output == "-"
 	status := cmd.OutOrStdout()
 	if toStdout {
 		status = cmd.ErrOrStderr()
 	}
 
-	contents := buildPlanFileContents(cmd, prs, opts, changeKinds, planOpts.includeDrafts)
-	if contents.empty() {
-		if len(prs) == 0 {
+	if selected.Empty() {
+		if len(selected.Excluded) == 0 {
 			return printLine(status, noOpenDependabotPRsMessage)
 		}
 		return printLine(status, noEligiblePRsMessage)
 	}
 
-	repository, err := resolveRepository(cmd.Context(), deps, target)
+	repository, err := resolveRepository(cmd.Context(), deps, discovered)
 	if err != nil {
 		return err
 	}
 
 	if toStdout {
-		return planfile.Write(cmd.OutOrStdout(), repository.String(), time.Now(), contents.picks, contents.skips)
+		return writeSelection(cmd.OutOrStdout(), repository, selected)
 	}
 
 	// O_EXCL refuses an existing file in the same step that creates it, so a hand-edited plan is
@@ -248,14 +239,14 @@ func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, t
 	if err != nil {
 		return fmt.Errorf("creating plan file: %w", err)
 	}
-	writeErr := planfile.Write(file, repository.String(), time.Now(), contents.picks, contents.skips)
+	writeErr := writeSelection(file, repository, selected)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return fmt.Errorf("saving plan file %s: %w", planOpts.output, err)
 	}
 
-	summary := fmt.Sprintf("Wrote plan for %d PR(s) to %s", len(contents.picks), planOpts.output)
-	if len(contents.skips) > 0 {
-		summary += fmt.Sprintf(" (%d more listed as skip)", len(contents.skips))
+	summary := fmt.Sprintf("Wrote plan for %d PR(s) to %s", len(selected.Plan.Items), planOpts.output)
+	if len(selected.Skipped) > 0 {
+		summary += fmt.Sprintf(" (%d more listed as skip)", len(selected.Skipped))
 	}
 	repoFlag := ""
 	if opts.repo != "" {

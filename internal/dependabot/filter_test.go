@@ -58,7 +58,7 @@ func TestFilterChangeKindAllowList(t *testing.T) {
 	}
 }
 
-func TestFilterDraftsExcludedOnlyWhenApplied(t *testing.T) {
+func TestFilterExcludesDraftsOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 
 	prs := []PR{
@@ -66,22 +66,17 @@ func TestFilterDraftsExcludedOnlyWhenApplied(t *testing.T) {
 		newFilterPR(2, "draft", true, nil, Classification{}),
 	}
 
-	included, excluded := Filter(prs, FilterOptions{ApplyDraftFilter: true})
+	included, excluded := Filter(prs, FilterOptions{ExcludeDrafts: true})
 	if got := includedNumbers(included); !reflect.DeepEqual(got, []int{1}) {
 		t.Fatalf("included = %#v, want [1]", got)
 	}
-	if got := excludedNumbers(excluded); !reflect.DeepEqual(got, []int{2}) {
-		t.Fatalf("excluded = %#v, want [2]", got)
+	if !reflect.DeepEqual(excluded, []ExcludedPR{{PR: prs[1], Reason: "draft PR (use --include-drafts to include)"}}) {
+		t.Fatalf("excluded = %#v, want the draft with its reason", excluded)
 	}
 
-	includedDraftsOn, _ := Filter(prs, FilterOptions{ApplyDraftFilter: true, IncludeDrafts: true})
-	if got := includedNumbers(includedDraftsOn); !reflect.DeepEqual(got, []int{1, 2}) {
-		t.Fatalf("included with IncludeDrafts = %#v, want [1 2]", got)
-	}
-
-	includedNoFilter, _ := Filter(prs, FilterOptions{})
-	if got := includedNumbers(includedNoFilter); !reflect.DeepEqual(got, []int{1, 2}) {
-		t.Fatalf("included with ApplyDraftFilter=false = %#v, want [1 2]", got)
+	includedDrafts, _ := Filter(prs, FilterOptions{})
+	if got := includedNumbers(includedDrafts); !reflect.DeepEqual(got, []int{1, 2}) {
+		t.Fatalf("included without ExcludeDrafts = %#v, want [1 2]", got)
 	}
 }
 

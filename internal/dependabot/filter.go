@@ -8,7 +8,7 @@ import (
 
 // FilterOptions describes the operator-selected subset of Dependabot PRs to act on.
 // Allow-list fields (ChangeKinds, DependencyTypes, Ecosystems, Dependencies) impose no restriction
-// when empty.
+// when empty, and the zero value keeps every PR, drafts included.
 type FilterOptions struct {
 	ChangeKinds         []ChangeKind
 	DependencyTypes     []DependencyType
@@ -20,8 +20,7 @@ type FilterOptions struct {
 	ExcludeLabels       []string
 	SkipGrouped         bool
 	SecurityOnly        bool
-	IncludeDrafts       bool
-	ApplyDraftFilter    bool
+	ExcludeDrafts       bool
 }
 
 // ExcludedPR pairs a filtered-out PR with the reason it was excluded.
@@ -45,7 +44,7 @@ func Filter(prs []PR, opts FilterOptions) (included []PR, excluded []ExcludedPR)
 }
 
 func exclusionReason(pr PR, opts FilterOptions) (string, bool) {
-	if opts.ApplyDraftFilter && !opts.IncludeDrafts && pr.Draft {
+	if opts.ExcludeDrafts && pr.Draft {
 		return "draft PR (use --include-drafts to include)", true
 	}
 

@@ -112,3 +112,61 @@ func TestResolvedRepositoryIsUsedWithoutRewriting(t *testing.T) {
 		t.Fatalf("ResolveRepo() calls = %d, want 1", resolver.calls)
 	}
 }
+
+func TestCommandsUseTheRepositoryDiscoveryFound(t *testing.T) {
+	t.Parallel()
+
+	const want = "ghe.example.com/acme/tool"
+	tests := []struct {
+		name   string
+		args   []string
+		failCI bool
+	}{
+		{name: "plan -o", args: []string{"plan", "-o", "-"}},
+		{name: "execute --dry-run", args: []string{"execute", "--dry-run"}},
+		{name: "execute --edit", args: []string{"execute", "--edit"}},
+		{name: "execute that writes a resume plan", args: []string{"execute"}, failCI: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			// gh infers the repository to list PRs from, and their URLs name it, host included.
+			fake := githubtest.New()
+			fake.AddPR(githubtest.PR{
+				Number:      42,
+				Title:       "Bump foo from 1.0.0 to 1.0.1",
+				URL:         "https://ghe.example.com/acme/tool/pull/42",
+				HeadRefName: "dependabot/go_modules/foo-1.0.1",
+				Checks:      []githubtest.Check{{Name: "ci", Conclusion: "success"}},
+			})
+			if test.failCI {
+				failCI(fake, 42)
+			}
+			resolver := &fakeRepoResolver{repo: "github.com/wrong/repo"}
+			dir := t.TempDir()
+			deps := commandDeps{lister: fake, operator: fake, resolver: resolver, editor: &fakeEditor{}, resumeDir: dir}
+
+			run := runWithDeps(t, deps, "", test.args...)
+			if run.err != nil && !test.failCI {
+				t.Fatalf("Execute() error = %v", run.err)
+			}
+			if resolver.calls != 0 {
+				t.Fatalf("ResolveRepo() calls = %d, want none once discovery found the repository", resolver.calls)
+			}
+			for _, call := range fake.Calls() {
+				if call.Op != githubtest.OpListPRs && call.Repo.String() != want {
+					t.Fatalf("%s went to %q, want %q; calls: %v", call, call.Repo, want, fake.Calls())
+				}
+			}
+			if test.args[0] == "plan" && !strings.HasPrefix(run.stdout, "repo "+want+"\n") {
+				t.Fatalf("plan file = %q, want repo line for %s", run.stdout, want)
+			}
+			if test.failCI {
+				if _, resume := readResumePlan(t, dir); resume.Repo != want {
+					t.Fatalf("resume plan repo = %q, want %q", resume.Repo, want)
+				}
+			}
+		})
+	}
+}

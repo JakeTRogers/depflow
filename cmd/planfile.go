@@ -8,10 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/planfile"
-	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/internal/selection"
 	"github.com/spf13/cobra"
 )
 
@@ -44,56 +43,6 @@ func rejectFilterFlagsWithPlanFile(cmd *cobra.Command) error {
 		}
 	}
 	return nil
-}
-
-type planFileContents struct {
-	picks []planner.PlannedPR
-	skips []planfile.Skipped
-}
-
-func (c planFileContents) empty() bool {
-	return len(c.picks) == 0 && len(c.skips) == 0
-}
-
-// buildPlanFileContents plans prs with the user's filters. PRs cut by --limit, or held back only
-// by the default change-kind or draft filters, become skip lines so an explicit edit can include
-// them; PRs excluded by filters the user typed are left out of the file entirely.
-func buildPlanFileContents(cmd *cobra.Command, prs []dependabot.PR, opts *commandOptions, changeKinds []dependabot.ChangeKind, includeDrafts bool) planFileContents {
-	filterOpts := buildFilterOptions(opts, changeKinds, includeDrafts, true)
-	included, excluded := dependabot.Filter(prs, filterOpts)
-	planned, overLimit := limitPlan(planner.Build(included), opts)
-
-	candidateOpts := filterOpts
-	if !cmd.Flags().Changed("change-kind") {
-		candidateOpts.ChangeKinds = nil
-	}
-	if !cmd.Flags().Changed("include-drafts") {
-		candidateOpts.IncludeDrafts = true
-	}
-	candidates, _ := dependabot.Filter(prs, candidateOpts)
-
-	reasons := make(map[int]string, len(excluded))
-	for _, ex := range excluded {
-		reasons[ex.PR.Number] = ex.Reason
-	}
-
-	var skipPRs []dependabot.PR
-	for _, pr := range candidates {
-		if _, ok := reasons[pr.Number]; ok {
-			skipPRs = append(skipPRs, pr)
-		}
-	}
-
-	skipPlan := planner.Build(skipPRs)
-	skips := make([]planfile.Skipped, 0, len(overLimit)+len(skipPlan.Items))
-	for _, item := range overLimit {
-		skips = append(skips, planfile.Skipped{Item: item, Reason: limitReason(opts)})
-	}
-	for _, item := range skipPlan.Items {
-		skips = append(skips, planfile.Skipped{Item: item, Reason: reasons[item.PR.Number]})
-	}
-
-	return planFileContents{picks: planned.Items, skips: skips}
 }
 
 func writePlanFileNotices(w io.Writer, res planfile.Resolution, reportUnlisted bool) error {
@@ -142,7 +91,7 @@ func planFromFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, ta
 		return planfile.Resolution{}, repo.Repository{}, err
 	}
 
-	prs, err := discover(cmd.Context(), deps, opts, repository)
+	prs, _, err := discover(cmd.Context(), deps, opts, repository)
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, err
 	}
@@ -179,11 +128,12 @@ func parsePlanFilePath(path string) (file planfile.File, err error) {
 	return planfile.Parse(reader)
 }
 
-// planFromEditor renders the current plan of target, or of the repository gh infers when target
-// is zero, to a temporary file, lets the user edit it, and resolves the result. ok is false when
-// there was nothing to edit and a message was printed.
-func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, changeKinds []dependabot.ChangeKind, includeDrafts bool) (res planfile.Resolution, repository repo.Repository, ok bool, err error) {
-	prs, err := discover(cmd.Context(), deps, opts, target)
+// planFromEditor renders the PRs that criteria selects from target, or from the repository gh
+// infers when target is zero, to a temporary plan file, lets the user edit it, and resolves the
+// result against the repository discovery found the PRs in. ok is false when there was nothing to
+// edit and a message was printed.
+func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, criteria selection.Criteria) (res planfile.Resolution, repository repo.Repository, ok bool, err error) {
+	prs, discovered, err := discover(cmd.Context(), deps, opts, target)
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
@@ -194,8 +144,8 @@ func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, 
 		return planfile.Resolution{}, repo.Repository{}, false, printLine(cmd.OutOrStdout(), noOpenDependabotPRsMessage)
 	}
 
-	contents := buildPlanFileContents(cmd, prs, opts, changeKinds, includeDrafts)
-	if contents.empty() {
+	selected := selection.Select(prs, criteria)
+	if selected.Empty() {
 		return planfile.Resolution{}, repo.Repository{}, false, printLine(cmd.OutOrStdout(), noEligiblePRsMessage)
 	}
 
@@ -203,12 +153,12 @@ func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, 
 		return planfile.Resolution{}, repo.Repository{}, false, errors.New("editing plan: no editor configured")
 	}
 
-	repository, err = resolveRepository(cmd.Context(), deps, target)
+	repository, err = resolveRepository(cmd.Context(), deps, discovered)
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
 
-	path, err := writeTempPlanFile(repository, contents)
+	path, err := writeTempPlanFile(repository, selected)
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
@@ -235,13 +185,19 @@ func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, 
 	return res, repository, true, nil
 }
 
-func writeTempPlanFile(repository repo.Repository, contents planFileContents) (string, error) {
+// writeSelection writes selected to w as a plan file for repository: a pick line for each selected
+// PR, in order, then its skip lines.
+func writeSelection(w io.Writer, repository repo.Repository, selected selection.Result) error {
+	return planfile.Write(w, repository.String(), time.Now(), selected.Plan.Items, selected.Skipped)
+}
+
+func writeTempPlanFile(repository repo.Repository, selected selection.Result) (string, error) {
 	file, err := os.CreateTemp("", "depflow-plan-*.txt")
 	if err != nil {
 		return "", fmt.Errorf("creating plan file: %w", err)
 	}
 
-	writeErr := planfile.Write(file, repository.String(), time.Now(), contents.picks, contents.skips)
+	writeErr := writeSelection(file, repository, selected)
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		_ = os.Remove(file.Name())

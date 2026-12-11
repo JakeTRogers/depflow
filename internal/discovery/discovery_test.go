@@ -487,6 +487,41 @@ func TestDiscoverSendsFollowUpReadsToThePullRequestsRepository(t *testing.T) {
 	}
 }
 
+func TestDiscoverReturnsTheRepositoryItUsed(t *testing.T) {
+	t.Parallel()
+
+	withURL := func(url string) []githubtest.PR {
+		pr := dependabotPR(21, "Bump lodash from 4.17.20 to 4.17.21", "dependabot/npm_and_yarn/lodash-4.17.21")
+		pr.URL = url
+		return []githubtest.PR{pr}
+	}
+	tests := []struct {
+		name       string
+		repository repo.Repository
+		prs        []githubtest.PR
+		want       string
+	}{
+		{name: "a given repository", repository: ownerRepo, prs: withURL("https://ghe.example.com/owner/repo/pull/21"), want: "github.com/owner/repo"},
+		{name: "a given repository without Dependabot PRs", repository: ownerRepo, want: "github.com/owner/repo"},
+		{name: "an inferred repository, from the PR URLs", prs: withURL("https://ghe.example.com/Owner/Repo/pull/21"), want: "ghe.example.com/owner/repo"},
+		{name: "an inferred repository without Dependabot PRs is unknown", want: ""},
+		{name: "an inferred repository with an unreadable PR URL is unknown", prs: withURL("https://ghe.example.com/owner/repo"), want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			result, err := discovery.Discover(t.Context(), fakeGitHub(test.prs...), discovery.Query{Repository: test.repository})
+			if err != nil {
+				t.Fatalf("Discover() error = %v", err)
+			}
+			if got := result.Repository.String(); got != test.want {
+				t.Fatalf("Repository = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestDiscoverFailsWhenThePullRequestsCannotBeListed(t *testing.T) {
 	t.Parallel()
 

@@ -550,6 +550,11 @@ func TestExecutePlanFileErrors(t *testing.T) {
 			want: "flag --dependency-type cannot be used with --plan",
 		},
 		{
+			name: "invalid dependency-type flag",
+			args: []string{"--repo", "owner/repo", "execute", "--plan", validPlan, "--dependency-type", "bogus"},
+			want: "flag --dependency-type cannot be used with --plan",
+		},
+		{
 			name: "edit and plan",
 			args: []string{"--repo", "owner/repo", "execute", "--plan", validPlan, "--edit"},
 			want: "--edit cannot be combined with --plan",
@@ -894,11 +899,11 @@ func dryRunNumbers(stdout string) []string {
 	return numbers
 }
 
-func TestLimitKeepsFirstPRsInPlanOrder(t *testing.T) {
+func TestLimitKeepsFirstPRsInEachCommandsOrder(t *testing.T) {
 	t.Parallel()
 
 	// planFileFixture plans #13 [ci], #10 [patch], #11 [minor]; the lowest-numbered PRs (#10, #11)
-	// are not the first ones in plan order.
+	// are not the first ones in plan order. scan lists by PR number, the others in plan order.
 	tests := []struct {
 		name       string
 		args       []string
@@ -924,6 +929,16 @@ func TestLimitKeepsFirstPRsInPlanOrder(t *testing.T) {
 				"2. #10 [patch]",
 			},
 			wantAbsent: []string{"#11 [minor]"},
+		},
+		{
+			name: "scan keeps the lowest-numbered PRs",
+			args: []string{"--limit", "2", "scan"},
+			wantStdout: []string{
+				"Found 2 open Dependabot pull request(s)",
+				"#10 Bump lodash",
+				"#11 Bump axios",
+			},
+			wantAbsent: []string{"#12", "#13", "#14"},
 		},
 		{
 			name: "plan file lists cut PRs as skips",

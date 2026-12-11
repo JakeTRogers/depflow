@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -469,29 +470,40 @@ func TestDependencyTypeFilterIncludesUnknownOnlyWhenListed(t *testing.T) {
 func TestDependencyTypeFlagRejectsInvalidValues(t *testing.T) {
 	t.Parallel()
 
-	for _, args := range [][]string{
-		{"--dependency-type", "bogus", "scan"},
-		{"plan", "--dependency-type", "development,bogus"},
-		{"execute", "--dry-run", "--dependency-type=direct:development"},
-		{"plan", "--dependency-type="},
-	} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+	tests := []struct {
+		args    []string
+		invalid string
+	}{
+		{args: []string{"--dependency-type", "bogus", "scan"}, invalid: "bogus"},
+		{args: []string{"plan", "--dependency-type", "development,bogus"}, invalid: "bogus"},
+		{args: []string{"execute", "--dry-run", "--dependency-type=direct:development"}, invalid: "direct:development"},
+	}
+	for _, test := range tests {
+		t.Run(strings.Join(test.args, " "), func(t *testing.T) {
 			t.Parallel()
 
 			lister := dependencyTypeFixture()
-			run := runWithDeps(t, commandDeps{lister: lister}, "", append([]string{"--repo", "owner/repo"}, args...)...)
-			if run.err == nil {
-				t.Fatalf("Execute() error = nil, want invalid --dependency-type error; stdout:\n%s", run.stdout)
-			}
-			for _, fragment := range []string{`for "--dependency-type" flag`, "must be production, development, indirect, or unknown"} {
-				if !strings.Contains(run.err.Error(), fragment) {
-					t.Fatalf("error = %q, want it to contain %q", run.err, fragment)
-				}
+			run := runWithDeps(t, commandDeps{lister: lister}, "", append([]string{"--repo", "owner/repo"}, test.args...)...)
+			want := fmt.Sprintf("invalid --dependency-type value %q (want production, development, indirect, unknown)", test.invalid)
+			if run.err == nil || run.err.Error() != want {
+				t.Fatalf("Execute() error = %v, want %q", run.err, want)
 			}
 			if len(lister.limits) != 0 {
 				t.Fatalf("ListOpenPullRequests() called with limits %v, want no discovery after an invalid flag", lister.limits)
 			}
 		})
+	}
+}
+
+func TestEmptyDependencyTypeFlagFiltersNothing(t *testing.T) {
+	t.Parallel()
+
+	run := runWithDeps(t, commandDeps{lister: dependencyTypeFixture()}, "", "--repo", "owner/repo", "--dependency-type=", "scan")
+	if run.err != nil {
+		t.Fatalf("Execute() error = %v", run.err)
+	}
+	if !strings.Contains(run.stdout, "Found 5 open Dependabot pull request(s)\n") {
+		t.Fatalf("scan should list every PR:\n%s", run.stdout)
 	}
 }
 

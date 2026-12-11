@@ -8,7 +8,6 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/discovery"
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
@@ -48,7 +47,7 @@ type commandOptions struct {
 	excludeDependencies []string
 	requireLabels       []string
 	excludeLabels       []string
-	dependencyTypes     []dependabot.DependencyType
+	dependencyTypes     []string
 	skipGrouped         bool
 	securityOnly        bool
 }
@@ -88,7 +87,7 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 	cmd.PersistentFlags().StringSliceVar(&opts.excludeDependencies, "exclude-dependency", nil, "exclude PRs whose dependency name contains one of these substrings (repeatable or comma-separated)")
 	cmd.PersistentFlags().StringSliceVar(&opts.requireLabels, "require-label", nil, "only include PRs that have all of these labels (repeatable or comma-separated)")
 	cmd.PersistentFlags().StringSliceVar(&opts.excludeLabels, "exclude-label", nil, "exclude PRs that have any of these labels (repeatable or comma-separated)")
-	cmd.PersistentFlags().Var(dependencyTypesFlag{types: &opts.dependencyTypes}, "dependency-type", "only include PRs of these dependency types: production, development, indirect, unknown (repeatable or comma-separated)")
+	cmd.PersistentFlags().StringSliceVar(&opts.dependencyTypes, "dependency-type", nil, "only include PRs of these dependency types: production, development, indirect, unknown (repeatable or comma-separated)")
 	if err := cmd.RegisterFlagCompletionFunc("dependency-type", dependencyTypeCompletions); err != nil {
 		panic(err)
 	}

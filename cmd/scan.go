@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/JakeTRogers/depflow/internal/dependabot"
+	"github.com/JakeTRogers/depflow/internal/selection"
 	"github.com/spf13/cobra"
 )
 
@@ -15,11 +16,15 @@ func newScanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 		Short: "List open Dependabot pull requests",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			criteria, err := scanCriteria(opts)
+			if err != nil {
+				return err
+			}
 			target, err := targetRepository(deps, opts)
 			if err != nil {
 				return err
 			}
-			prs, err := discover(cmd.Context(), deps, opts, target)
+			prs, _, err := discover(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}
@@ -27,29 +32,26 @@ func newScanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return err
 			}
 
-			filterOpts := buildFilterOptions(opts, nil, true, false)
-			prs, _ = dependabot.Filter(prs, filterOpts)
-			prs = applyLimit(prs, opts)
-
-			if len(prs) == 0 {
+			listed := selection.Select(prs, criteria).Plan.Items
+			if len(listed) == 0 {
 				if _, err := fmt.Fprintln(cmd.OutOrStdout(), noOpenDependabotPRsMessage); err != nil {
 					return fmt.Errorf("writing scan output: %w", err)
 				}
 				return nil
 			}
 
-			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Found %d open Dependabot pull request(s)\n\n", len(prs)); err != nil {
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Found %d open Dependabot pull request(s)\n\n", len(listed)); err != nil {
 				return fmt.Errorf("writing scan header: %w", err)
 			}
 
-			for index, pr := range prs {
+			for index, item := range listed {
 				if index > 0 {
 					if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 						return fmt.Errorf("writing scan separator: %w", err)
 					}
 				}
 
-				if err := writeScannedPR(cmd.OutOrStdout(), pr); err != nil {
+				if err := writeScannedPR(cmd.OutOrStdout(), item.PR); err != nil {
 					return err
 				}
 			}

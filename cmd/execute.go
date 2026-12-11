@@ -7,21 +7,20 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/depflow/internal/config"
-	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/progress"
 	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/internal/selection"
 	"github.com/spf13/cobra"
 )
 
 type executeOptions struct {
+	defaultFilterFlags
 	mergeMethod      string
 	preferences      config.Document
 	dryRun           bool
-	changeKind       []string
-	includeDrafts    bool
 	admin            bool
 	pollInterval     time.Duration
 	checkTimeout     time.Duration
@@ -83,20 +82,20 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repository, true)
 			}
 
-			changeKinds, err := parseChangeKinds(execOpts.changeKind)
+			criteria, err := execOpts.criteria(cmd, opts)
 			if err != nil {
 				return err
 			}
 
 			if execOpts.edit {
-				res, repository, ok, err := planFromEditor(cmd, deps, opts, target, changeKinds, execOpts.includeDrafts)
+				res, repository, ok, err := planFromEditor(cmd, deps, opts, target, criteria)
 				if err != nil || !ok {
 					return err
 				}
 				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repository, false)
 			}
 
-			prs, err := discover(cmd.Context(), deps, opts, target)
+			prs, repository, err := discover(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}
@@ -104,15 +103,14 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return err
 			}
 
-			filterOpts := buildFilterOptions(opts, changeKinds, execOpts.includeDrafts, true)
-			included, excluded := dependabot.Filter(prs, filterOpts)
-			plan, overLimit := limitPlan(planner.Build(included), opts)
+			selected := selection.Select(prs, criteria)
+			plan, excluded := selected.Plan, selected.Excluded
 			if len(excluded) > 0 {
 				if err := writeExcludedPRs(cmd.OutOrStdout(), excludedPRsHeading, excluded); err != nil {
 					return err
 				}
 			}
-			if err := writeLimitNotice(cmd.OutOrStdout(), len(overLimit), opts); err != nil {
+			if err := writeLimitNotice(cmd.OutOrStdout(), len(selected.Deferred), opts.limit); err != nil {
 				return err
 			}
 
@@ -132,13 +130,13 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return nil
 			}
 
-			if len(excluded) > 0 || len(overLimit) > 0 {
+			if len(excluded) > 0 || len(selected.Deferred) > 0 {
 				if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 					return fmt.Errorf("writing execute output spacing: %w", err)
 				}
 			}
 
-			return runPlan(cmd, deps, opts, execOpts, plan, target)
+			return runPlan(cmd, deps, opts, execOpts, plan, repository)
 		},
 	}
 
@@ -149,11 +147,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&execOpts.edit, "edit", false, "edit the plan in $VISUAL/$EDITOR before executing (reorder lines, pick or skip PRs)")
 	cmd.Flags().StringVar(&execOpts.planPath, "plan", "", "execute a plan `FILE` written by depflow plan -o (- reads stdin)")
-	cmd.Flags().StringSliceVar(&execOpts.changeKind, "change-kind", defaultChangeKindValues, "include only these change kinds: patch, minor, major, unknown, or all")
-	if err := cmd.RegisterFlagCompletionFunc("change-kind", changeKindCompletions); err != nil {
-		panic(err)
-	}
-	cmd.Flags().BoolVar(&execOpts.includeDrafts, "include-drafts", false, "include draft Dependabot PRs in execution")
+	execOpts.register(cmd, "include draft Dependabot PRs in execution")
 	cmd.Flags().BoolVar(&execOpts.admin, "admin", false, "bypass branch protection rules using GitHub admin privileges")
 	cmd.Flags().DurationVar(&execOpts.pollInterval, "poll-interval", 30*time.Second, "CI status polling interval")
 	cmd.Flags().DurationVar(&execOpts.checkTimeout, "check-timeout", 30*time.Minute, "maximum wait for CI checks per PR")
@@ -198,8 +192,8 @@ func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOpti
 	return runPlan(cmd, deps, opts, execOpts, res.Plan, repository)
 }
 
-// runPlan dry-runs or executes plan against target. A zero target is resolved only once there is
-// a plan to run.
+// runPlan dry-runs or executes plan against target. A zero target, which discovery could not name,
+// is resolved through gh only once there is a plan to run.
 func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, plan planner.Plan, target repo.Repository) error {
 	if execOpts.dryRun {
 		if err := printDryRun(cmd.OutOrStdout(), plan); err != nil {

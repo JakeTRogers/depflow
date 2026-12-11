@@ -47,6 +47,10 @@ const (
 
 // Result is what discovery found.
 type Result struct {
+	// Repository is the repository the PRs were discovered in: Query.Repository, or when that is
+	// zero, the repository named in the PRs' URLs. It is zero when neither names one, such as
+	// when gh infers a repository that has no open Dependabot PRs.
+	Repository repo.Repository
 	// PRs are the open Dependabot PRs, classified, in PR-number order.
 	PRs []dependabot.PR
 	// AlertsErr is why every PR's security status is unknown: the repository's Dependabot alerts
@@ -60,10 +64,10 @@ type Result struct {
 var ErrUnknownRepository = errors.New("the pull requests' repository could not be determined")
 
 // Discover lists the open PRs of query's repository and returns the Dependabot PRs among them,
-// classified. Only the PR list is required: when the first commits cannot be read, the PRs'
-// dependency types stay unknown, and when the alerts cannot be read, their security statuses
-// stay unknown and Result.AlertsErr says why. Discover fails when the PRs cannot be listed or
-// ctx is done.
+// classified, with the repository it found them in. Only the PR list is required: when the first
+// commits cannot be read, the PRs' dependency types stay unknown, and when the alerts cannot be
+// read, their security statuses stay unknown and Result.AlertsErr says why. Discover fails when
+// the PRs cannot be listed or ctx is done.
 func Discover(ctx context.Context, source Source, query Query) (Result, error) {
 	pullRequests, err := listOpenPullRequests(ctx, source, query)
 	if err != nil {
@@ -77,7 +81,7 @@ func Discover(ctx context.Context, source Source, query Query) (Result, error) {
 		}
 	}
 	if len(raws) == 0 {
-		return Result{}, nil
+		return Result{Repository: query.Repository}, nil
 	}
 
 	// gh infers a repository only for the PR list; the follow-up reads need it named.
@@ -104,7 +108,7 @@ func Discover(ctx context.Context, source Source, query Query) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{PRs: prs, AlertsErr: alertsErr}, nil
+	return Result{Repository: repository, PRs: prs, AlertsErr: alertsErr}, nil
 }
 
 // listOpenPullRequests lists the open PRs, asking for twice as many each time a response is full,
