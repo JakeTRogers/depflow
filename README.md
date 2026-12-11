@@ -248,7 +248,7 @@ depflow 0.1.0 (linux/amd64)
 ## Installation
 
 1. Download the binary for your preferred platform from the [releases](https://github.com/JakeTRogers/depflow/releases) page
-2. Extract the archive (contains this README, the Apache 2.0 license, and the depflow binary)
+2. Extract the archive (contains this README, the MIT license, and the depflow binary)
 3. Install the [GitHub CLI](https://cli.github.com/)
 4. Copy the binary to a directory in your `$PATH`
 
@@ -323,4 +323,4 @@ This project uses [pre-commit](https://pre-commit.com/) hooks to ensure code qua
 
 ## License
 
-[Apache 2.0](LICENSE)
+[MIT](LICENSE)
