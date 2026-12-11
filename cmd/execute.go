@@ -206,7 +206,7 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 	}
 
 	cfg := executor.Config{
-		MergeMethod:        method.Value,
+		MergeMethod:        method.Method,
 		Admin:              execOpts.admin,
 		PollInterval:       execOpts.pollInterval,
 		CheckTimeout:       execOpts.checkTimeout,

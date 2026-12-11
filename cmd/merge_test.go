@@ -14,6 +14,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/githubtest"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
@@ -67,7 +68,7 @@ func TestExecuteMergePreferences(t *testing.T) {
 						t.Fatal(run.err)
 					}
 					merges := operator.Calls(githubtest.OpMerge)
-					if len(merges) != 1 || merges[0].Method != test.want || !strings.Contains(run.stderr, test.source) {
+					if len(merges) != 1 || merges[0].Method.String() != test.want || !strings.Contains(run.stderr, test.source) {
 						t.Fatalf("merges=%+v, stderr=%s", merges, run.stderr)
 					}
 				})
@@ -91,7 +92,7 @@ func TestMergePreflightFailures(t *testing.T) {
 		want                     string
 		dryOK                    bool
 	}{
-		{"disabled", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []string{"squash"}}, nil, nil, "--merge-method squash", false},
+		{"disabled", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []merge.Method{merge.MustParseMethod("squash")}}, nil, nil, "--merge-method squash", false},
 		{"none", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost)}, nil, nil, "methods: none", false},
 		{"lookup", nil, errors.New("offline"), nil, "offline", true},
 		{"queue", nil, nil, githubcli.ErrMergeQueueUnsupported, "queue-managed", false},
@@ -143,8 +144,8 @@ func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	conflict := &githubcli.MethodNotAllowedError{
-		Method:       "merge",
-		Capabilities: githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []string{"squash"}},
+		Method:       merge.MustParseMethod("merge"),
+		Capabilities: githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []merge.Method{merge.MustParseMethod("squash")}},
 	}
 	for _, test := range []struct {
 		name               string
@@ -193,15 +194,89 @@ func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 	}
 }
 
+func TestMergePreflightOutput(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := config.Update(path, func(document *config.Document) error {
+		return document.Set(repo.Repository{}, config.MergeMethod, "merge")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	const (
+		method   = "Merge method: merge (global preference)\n"
+		enabled  = "Repository-enabled methods: merge, squash, rebase (branch rules still apply)\n"
+		modified = "; no pull requests were modified"
+	)
+	ownerRepo := repo.MustParse("owner/repo", repo.DefaultHost)
+	for _, test := range []struct {
+		name       string
+		dryRun     bool
+		setup      func(*githubtest.GitHub)
+		wantStderr string
+		wantErr    string
+	}{
+		{"allowed", true, func(*githubtest.GitHub) {}, method + enabled, ""},
+		{"disabled", true, func(fake *githubtest.GitHub) {
+			fake.SetCapabilities(githubcli.MergeCapabilities{Repo: ownerRepo, Methods: []merge.Method{merge.MustParseMethod("squash"), merge.MustParseMethod("rebase")}})
+		}, method, `global preference: merge method "merge" is disabled for github.com/owner/repo; repository-enabled methods: squash, rebase` + modified +
+			"; rerun the same command with --merge-method squash, preserving its filters and plan arguments"},
+		{"capability read", false, func(fake *githubtest.GitHub) {
+			fake.Fail(githubtest.OpReadCapabilities, 0, errors.New("offline"))
+		}, method, "global preference: offline" + modified},
+		{"capability read cancelled", true, func(fake *githubtest.GitHub) {
+			fake.Fail(githubtest.OpReadCapabilities, 0, context.Canceled)
+		}, method, "global preference: context canceled" + modified},
+		{"unverified capability read", true, func(fake *githubtest.GitHub) {
+			fake.Fail(githubtest.OpReadCapabilities, 0, errors.New("offline"))
+		}, method + "Warning: merge policy unverified; repository preferences may be unresolved: offline\n", ""},
+		{"policy lookup", false, func(fake *githubtest.GitHub) {
+			fake.Fail(githubtest.OpCheckMergeAllowed, 42, errors.New("permission denied"))
+		}, method + enabled, "global preference: permission denied" + modified},
+		{"policy lookup cancelled", true, func(fake *githubtest.GitHub) {
+			fake.Fail(githubtest.OpCheckMergeAllowed, 43, context.Canceled)
+		}, method + enabled, "global preference: context canceled" + modified},
+		{"unverified policy lookups", true, func(fake *githubtest.GitHub) {
+			fake.Fail(githubtest.OpCheckMergeAllowed, 42, errors.New("permission denied"))
+			fake.Fail(githubtest.OpCheckMergeAllowed, 43, errors.New("rate limited\x1b[2J"))
+		}, method + enabled + "Warning: merge policy unverified: permission denied\nWarning: merge policy unverified: rate limited[2J\n", ""},
+		{"queue", true, func(fake *githubtest.GitHub) {
+			fake.Fail(githubtest.OpCheckMergeAllowed, 43, fmt.Errorf("PR #43 targets a merge-queue-enabled branch: %w", githubcli.ErrMergeQueueUnsupported))
+		}, method + enabled, "global preference: PR #43 targets a merge-queue-enabled branch: " + githubcli.ErrMergeQueueUnsupported.Error() + modified},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			operator := githubtest.New()
+			test.setup(operator)
+			lister := &fakeLister{pullRequests: []githubcli.PullRequest{
+				dependabotPullRequest(42, "Bump bar from 1.0.0 to 1.0.1", "dependabot/go_modules/bar-1.0.1", false),
+				dependabotPullRequest(43, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false),
+			}}
+			args := []string{"--config", path, "--repo", "owner/repo", "execute"}
+			if test.dryRun {
+				args = append(args, "--dry-run")
+			}
+			run := runWithDeps(t, commandDeps{lister: lister, operator: operator}, "", args...)
+			gotErr := ""
+			if run.err != nil {
+				gotErr = run.err.Error()
+			}
+			if run.stderr != test.wantStderr || gotErr != test.wantErr {
+				t.Fatalf("stderr = %q, error = %q\nwant stderr %q, error %q", run.stderr, gotErr, test.wantStderr, test.wantErr)
+			}
+			assertOperatorUnused(t, operator)
+		})
+	}
+}
+
 func TestMergeCompletion(t *testing.T) {
 	t.Parallel()
 	for _, test := range []struct {
 		name       string
-		methods    []string
+		methods    []merge.Method
 		fail, wait bool
 		want       []string
 	}{
-		{"restricted", []string{"squash"}, false, false, []string{"squash"}},
+		{"restricted", []merge.Method{merge.MustParseMethod("squash")}, false, false, []string{"squash"}},
 		{"none", nil, false, false, nil},
 		{"offline", nil, true, false, []string{"merge", "squash", "rebase"}},
 		{"timeout", nil, false, true, []string{"merge", "squash", "rebase"}},

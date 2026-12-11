@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
@@ -29,10 +30,10 @@ type Document struct {
 	Repositories map[string]Settings `mapstructure:"repositories" yaml:"repositories,omitempty"`
 }
 
-// Value includes the effective preference and its origin.
+// Value is the effective merge method and its origin.
 type Value struct {
-	Value  string `json:"value" yaml:"value"`
-	Source string `json:"source" yaml:"source"`
+	Method merge.Method `json:"value" yaml:"value"`
+	Source string       `json:"source" yaml:"source"`
 }
 
 // Path returns the explicit path or the platform's user configuration path.
@@ -45,16 +46,6 @@ func Path(explicit string) (string, error) {
 		return "", fmt.Errorf("resolving config directory: %w", err)
 	}
 	return filepath.Join(dir, "depflow", "config.yaml"), nil
-}
-
-// ValidateMethod validates the spelling shared by preferences and CLI flags.
-func ValidateMethod(value string) error {
-	switch value {
-	case "merge", "squash", "rebase":
-		return nil
-	default:
-		return fmt.Errorf("invalid merge method %q (want merge, squash, or rebase)", value)
-	}
 }
 
 // Parse decodes only supported settings, keeping hostnames as literal map keys.
@@ -99,7 +90,7 @@ func (document Document) Validate() error {
 		return fmt.Errorf("unsupported config version %d (want 1)", document.Version)
 	}
 	if document.MergeMethod != nil {
-		if err := ValidateMethod(*document.MergeMethod); err != nil {
+		if _, err := merge.ParseMethod(*document.MergeMethod); err != nil {
 			return fmt.Errorf("global preference: %w", err)
 		}
 	}
@@ -109,7 +100,7 @@ func (document Document) Validate() error {
 			return fmt.Errorf("repository key %q must be a lowercase HOST/OWNER/REPO", key)
 		}
 		if settings.MergeMethod != nil {
-			if err := ValidateMethod(*settings.MergeMethod); err != nil {
+			if _, err := merge.ParseMethod(*settings.MergeMethod); err != nil {
 				return fmt.Errorf("repository %s: %w", key, err)
 			}
 		}
@@ -142,11 +133,11 @@ func (document Document) Resolve(repository repo.Repository, override string, ov
 		values.Set(MergeMethod, override)
 		source = "--merge-method"
 	}
-	value := values.GetString(MergeMethod)
-	if err := ValidateMethod(value); err != nil {
+	method, err := merge.ParseMethod(values.GetString(MergeMethod))
+	if err != nil {
 		return Value{}, fmt.Errorf("%s: %w", source, err)
 	}
-	return Value{Value: value, Source: source}, nil
+	return Value{Method: method, Source: source}, nil
 }
 
 // Set changes a saved preference; the zero Repository selects global settings.
@@ -154,17 +145,19 @@ func (document *Document) Set(repository repo.Repository, key, value string) err
 	if key != MergeMethod {
 		return fmt.Errorf("unknown config key %q", key)
 	}
-	if err := ValidateMethod(value); err != nil {
+	method, err := merge.ParseMethod(value)
+	if err != nil {
 		return err
 	}
+	name := method.String()
 	if repository.IsZero() {
-		document.MergeMethod = &value
+		document.MergeMethod = &name
 		return nil
 	}
 	if document.Repositories == nil {
 		document.Repositories = make(map[string]Settings)
 	}
-	document.Repositories[repository.String()] = Settings{MergeMethod: &value}
+	document.Repositories[repository.String()] = Settings{MergeMethod: &name}
 	return nil
 }
 

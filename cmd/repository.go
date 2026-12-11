@@ -47,8 +47,7 @@ func resolveRepository(ctx context.Context, deps commandDeps, target repo.Reposi
 
 	repository, err := deps.resolver.ResolveRepo(ctx)
 	if ctxErr := ctx.Err(); err != nil && ctxErr != nil {
-		// A gh killed by the cancellation reports only how it exited, and --repo cannot help a
-		// cancelled run.
+		// --repo cannot help a cancelled run.
 		return repo.Repository{}, fmt.Errorf("resolving current repository: %w", ctxErr)
 	}
 	if errors.Is(err, githubcli.ErrAuthRequired) {

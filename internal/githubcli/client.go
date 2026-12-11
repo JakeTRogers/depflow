@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
@@ -101,6 +102,11 @@ func (g ghExecutor) Run(ctx context.Context, args ...string) ([]byte, error) {
 	cmd.Env = append(os.Environ(), "GH_PAGER=")
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			// A gh the context killed reports only how it exited ("signal: killed"), so name
+			// the cancellation or deadline that ended it instead.
+			return nil, ctxErr
+		}
 		if errors.Is(err, exec.ErrNotFound) {
 			return nil, fmt.Errorf("gh CLI not found on PATH: %w", err)
 		}
@@ -123,9 +129,9 @@ type Client interface {
 	FirstCommitMessages(ctx context.Context, repository repo.Repository, numbers []int) (map[int]string, error)
 	ViewPullRequest(ctx context.Context, repository repo.Repository, number int) (PRDetail, error)
 	ApprovePullRequest(ctx context.Context, repository repo.Repository, number int) error
-	MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method, headSHA string) error
+	MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method merge.Method, headSHA string) error
 	ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (MergeCapabilities, error)
-	CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method string) error
+	CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method merge.Method) error
 	CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error
 	ListWorkflowRuns(ctx context.Context, repository repo.Repository, branch string) ([]WorkflowRun, error)
 	CompareBranches(ctx context.Context, repository repo.Repository, base string, head string) (BranchComparison, error)
