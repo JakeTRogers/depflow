@@ -848,3 +848,57 @@ func TestClassifyGroupedBodyReadsOnlyDependabotUpdateLists(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeClassifiesReleaseImpactFromTitleCommitType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		title      string
+		body       string
+		wantType   string
+		wantImpact ReleaseImpact
+	}{
+		{name: "fix is releasing", title: "fix(deps): bump github.com/stretchr/testify from 1.9.0 to 1.10.0", wantType: "fix", wantImpact: ReleaseReleasing},
+		{name: "feat is releasing", title: "feat(deps): bump cobra from 1.9.0 to 1.10.2", wantType: "feat", wantImpact: ReleaseReleasing},
+		{name: "perf is releasing", title: "perf: bump zerolog from 1.33.0 to 1.34.0", wantType: "perf", wantImpact: ReleaseReleasing},
+		{name: "refactor is releasing", title: "refactor(deps): bump lodash from 4.17.20 to 4.17.21", wantType: "refactor", wantImpact: ReleaseReleasing},
+		{name: "breaking marker makes any type releasing", title: "build(deps)!: bump golang from 1.24 to 1.25 in /.devcontainer", wantType: "build", wantImpact: ReleaseReleasing},
+		{name: "build is non-releasing", title: "build(deps): bump golang from 1.24 to 1.25 in /.devcontainer", wantType: "build", wantImpact: ReleaseNonReleasing},
+		{name: "ci actions is non-releasing", title: "ci(actions): bump actions/checkout from 4 to 5", wantType: "ci", wantImpact: ReleaseNonReleasing},
+		{name: "ci hooks is non-releasing", title: "ci(hooks): bump https://github.com/commitizen-tools/commitizen from 4.8.0 to 4.9.0", wantType: "ci", wantImpact: ReleaseNonReleasing},
+		{name: "chore dev deps is non-releasing", title: "chore(deps-dev): bump ruff from 0.15.8 to 0.15.9", wantType: "chore", wantImpact: ReleaseNonReleasing},
+		{name: "breaking non-releasing type is releasing", title: "chore!: bump ruff from 0.15.8 to 0.15.9", wantType: "chore", wantImpact: ReleaseReleasing},
+		{name: "unprefixed title is unknown", title: "Bump x from 1 to 2", wantType: "", wantImpact: ReleaseUnknown},
+		{name: "type match ignores case", title: "Fix(deps): bump cobra from 1.9.0 to 1.10.2", wantType: "fix", wantImpact: ReleaseReleasing},
+		{name: "uppercase non-releasing type", title: "BUILD(deps): bump cobra from 1.9.0 to 1.10.2", wantType: "build", wantImpact: ReleaseNonReleasing},
+		{name: "repeated scopes use the leading word", title: "deps(rust)(deps): bump aes from 0.8.4 to 0.9.3 in /rust", wantType: "deps", wantImpact: ReleaseNonReleasing},
+		{name: "repeated scopes with fix type", title: "fix(rust)(deps): bump aes from 0.8.4 to 0.9.3 in /rust", wantType: "fix", wantImpact: ReleaseReleasing},
+		{name: "grouped update takes its title type", title: "build(deps): bump the go-minor group with 2 updates", body: "Updates `tokio` from 1.49.0 to 1.50.0", wantType: "build", wantImpact: ReleaseNonReleasing},
+		{name: "grouped update with fix title is releasing", title: "fix(deps): bump the go-minor group with 2 updates", wantType: "fix", wantImpact: ReleaseReleasing},
+		{name: "unprefixed grouped update is unknown", title: "Bump the go-minor group with 2 updates", wantType: "", wantImpact: ReleaseUnknown},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			pr, ok := Normalize(RawPR{
+				Number:  1,
+				Title:   test.title,
+				Body:    test.body,
+				Author:  "dependabot[bot]",
+				HeadRef: "dependabot/go_modules/example",
+			})
+			if !ok {
+				t.Fatal("Normalize() ok = false, want true")
+			}
+			if got := pr.Classification.CommitType; got != test.wantType {
+				t.Fatalf("CommitType = %q, want %q", got, test.wantType)
+			}
+			if got := pr.Classification.ReleaseImpact; got != test.wantImpact {
+				t.Fatalf("ReleaseImpact = %q, want %q", got, test.wantImpact)
+			}
+		})
+	}
+}

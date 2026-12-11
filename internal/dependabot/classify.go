@@ -24,6 +24,19 @@ const (
 	ChangeMajor ChangeKind = "major"
 )
 
+// ReleaseImpact says whether merging a PR calls for a new release, judged from its commit type.
+type ReleaseImpact string
+
+const (
+	// ReleaseReleasing marks a PR whose commit type is feat, fix, perf or refactor, or that is marked
+	// breaking with "!".
+	ReleaseReleasing ReleaseImpact = "releasing"
+	// ReleaseNonReleasing marks a PR whose commit type is any other type.
+	ReleaseNonReleasing ReleaseImpact = "non-releasing"
+	// ReleaseUnknown marks a PR whose title has no commit type.
+	ReleaseUnknown ReleaseImpact = "unknown"
+)
+
 // Classification contains the milestone-1 signals used by the planner.
 type Classification struct {
 	Ecosystem      string
@@ -44,6 +57,10 @@ type Classification struct {
 	// DeveloperTooling is set for a development dependency or a developer-tooling keyword match.
 	DeveloperTooling   bool
 	DevToolingKeywords []string
+	// CommitType is the lowercase Conventional Commits type that prefixes the PR title, or empty
+	// when the title has none.
+	CommitType    string
+	ReleaseImpact ReleaseImpact
 }
 
 var (
@@ -54,7 +71,7 @@ var (
 	requirementTitlePattern       = regexp.MustCompile(`(?i)^update\s+(.+?)\s+requirement\s+from\b`)
 	groupedDependencyTitlePattern = regexp.MustCompile(`(?i)^bump\s+(.+?)(?:\s+from\s+[^\s]+\s+to\s+[^\s]+)?\s+in\s+(?:the\s+)?(.+?)\s+group\b`)
 	groupedSummaryTitlePattern    = regexp.MustCompile(`(?i)^bump\s+(?:the\s+)?(.+?)\s+group\b`)
-	conventionalCommitPattern     = regexp.MustCompile(`(?i)^[a-z][a-z0-9-]*(?:\([^)]*\))*!?:\s*`) // scopes may repeat: "deps(rust)(deps): "
+	conventionalCommitPattern     = regexp.MustCompile(`(?i)^([a-z][a-z0-9-]*)(?:\([^)]*\))*(!)?:\s*`) // group 1: type, group 2: "!"; scopes may repeat: "deps(rust)(deps): "
 	versionPattern                = regexp.MustCompile(`(?i)^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?`)
 	commitSHAPattern              = regexp.MustCompile(`(?i)^[0-9a-f]{7,40}$`)
 	headVersionPattern            = regexp.MustCompile(`-(v?\d+(?:\.\d+){0,2}[^/]*)$`)
@@ -69,6 +86,15 @@ var (
 		"dependabot":              {},
 		"dependabot-preview[bot]": {},
 		"dependabot[bot]":         {},
+	}
+
+	// releasingCommitTypes are the Conventional Commits types that Commitizen's default bump rules
+	// release for, besides breaking changes.
+	releasingCommitTypes = map[string]bool{
+		"feat":     true,
+		"fix":      true,
+		"perf":     true,
+		"refactor": true,
 	}
 
 	devToolingKeywords = []string{
@@ -179,6 +205,7 @@ func classify(title, body, headRef string, labels []string) Classification {
 	}
 	signalText := dependencySignalText(title)
 	devMatches := matchKeywords(signalText, devToolingKeywords)
+	commitType, releaseImpact := inferReleaseImpact(title)
 
 	return Classification{
 		Ecosystem:           ecosystem,
@@ -193,6 +220,28 @@ func classify(title, body, headRef string, labels []string) Classification {
 		DependencyType:      DependencyUnknown,
 		DeveloperTooling:    len(devMatches) > 0,
 		DevToolingKeywords:  devMatches,
+		CommitType:          commitType,
+		ReleaseImpact:       releaseImpact,
+	}
+}
+
+// inferReleaseImpact reads the Conventional Commits type from the start of a PR title. The type is
+// the leading word, so "deps(rust)(deps):" has type "deps". Types are matched regardless of case.
+func inferReleaseImpact(title string) (string, ReleaseImpact) {
+	matches := conventionalCommitPattern.FindStringSubmatch(strings.TrimSpace(title))
+	if matches == nil {
+		return "", ReleaseUnknown
+	}
+
+	commitType := strings.ToLower(matches[1])
+	breaking := matches[2] == "!"
+	switch {
+	case breaking:
+		return commitType, ReleaseReleasing
+	case releasingCommitTypes[commitType]:
+		return commitType, ReleaseReleasing
+	default:
+		return commitType, ReleaseNonReleasing
 	}
 }
 
