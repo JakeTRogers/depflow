@@ -100,8 +100,8 @@ The full per-PR cycle: bring the branch up to date, wait for pre-merge checks, a
 _Avoid_: handling, landing
 
 **Dependabot rebase**:
-Asking Dependabot to bring its own PR branch up to date with the base branch. It is unrelated to the rebase merge method.
-_Avoid_: rebase (on its own)
+Asking Dependabot to bring its own PR branch up to date with the base branch. Dependabot acknowledges a request it accepts; one it never acknowledges has been ignored and will not bring the branch up to date. It is unrelated to the rebase merge method.
+_Avoid_: rebase (on its own), branch update
 
 **Pre-merge checks**:
 The status checks that must pass on a PR's head commit before it is merged.
