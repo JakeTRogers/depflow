@@ -1,4 +1,4 @@
-module github.com/JakeTRogers/depflow
+module github.com/JakeTRogers/depflow/v3
 
 go 1.27
 

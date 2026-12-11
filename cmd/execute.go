@@ -6,13 +6,13 @@ import (
 	"io"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/config"
-	"github.com/JakeTRogers/depflow/internal/executor"
-	"github.com/JakeTRogers/depflow/internal/planfile"
-	"github.com/JakeTRogers/depflow/internal/planner"
-	"github.com/JakeTRogers/depflow/internal/progress"
-	"github.com/JakeTRogers/depflow/internal/repo"
-	"github.com/JakeTRogers/depflow/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/config"
+	"github.com/JakeTRogers/depflow/v3/internal/executor"
+	"github.com/JakeTRogers/depflow/v3/internal/planfile"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/progress"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/selection"
 	"github.com/spf13/cobra"
 )
 

@@ -14,12 +14,12 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/githubtest"
-	"github.com/JakeTRogers/depflow/internal/merge"
-	"github.com/JakeTRogers/depflow/internal/planner"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/githubtest"
+	"github.com/JakeTRogers/depflow/v3/internal/merge"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 // testRepo is the repository every executor test runs against.

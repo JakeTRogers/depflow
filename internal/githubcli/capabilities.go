@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/JakeTRogers/depflow/internal/merge"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/merge"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 // MergeCapabilities lists repository-wide enabled methods, not branch permissions.

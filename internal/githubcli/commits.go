@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 // firstCommitBatchSize bounds the pull requests asked for in one GraphQL query. Each asks for a

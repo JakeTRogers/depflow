@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/JakeTRogers/depflow/internal/merge"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/merge"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 	"go.yaml.in/yaml/v3"

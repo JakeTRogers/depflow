@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 func TestFirstCommitMessagesReadsEachPullRequestsFirstCommit(t *testing.T) {

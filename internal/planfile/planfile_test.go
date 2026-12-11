@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
 )
 
 func plannedPR(number int, bucket planner.Bucket, title string) planner.PlannedPR {

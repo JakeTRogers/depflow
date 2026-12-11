@@ -4,7 +4,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
 )
 
 // Outcome is what happened to a PR the run reached. The values match the glossary's outcome terms.

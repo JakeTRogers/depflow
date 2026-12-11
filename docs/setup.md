@@ -31,6 +31,14 @@ On Windows, download the `.zip` from the [releases page](https://github.com/Jake
 
 There are builds for x86-64 and arm64 on all three systems. Every archive also contains the README, this documentation and the license.
 
+With Go 1.27 or later, you can build the latest release from source instead:
+
+```bash
+go install github.com/JakeTRogers/depflow/v3@latest
+```
+
+Go puts `depflow` in `$GOBIN` if that is set, and in `$(go env GOPATH)/bin` if it isn't. Keep the `/v3`: without it, Go installs an old v1 release.
+
 To check the version and platform, run `depflow version`:
 
 ```text

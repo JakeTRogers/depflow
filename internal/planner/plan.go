@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
 )
 
 // Bucket is the deterministic milestone-1 processing class for a PR.

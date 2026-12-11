@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 // ownerRepo is a bare OWNER/REPO on github.com, so every gh call names its host.

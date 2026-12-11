@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/planfile"
-	"github.com/JakeTRogers/depflow/internal/planner"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/planfile"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )

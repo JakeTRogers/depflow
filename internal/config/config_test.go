@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 var tool = repo.MustParse("git.example.com/acme/tool", "")

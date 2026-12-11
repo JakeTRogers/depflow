@@ -8,12 +8,12 @@ import (
 	"io"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/config"
-	"github.com/JakeTRogers/depflow/internal/executor"
-	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/merge"
-	"github.com/JakeTRogers/depflow/internal/planner"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/config"
+	"github.com/JakeTRogers/depflow/v3/internal/executor"
+	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/merge"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 	"github.com/spf13/cobra"
 )
 

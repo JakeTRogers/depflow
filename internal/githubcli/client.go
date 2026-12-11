@@ -13,8 +13,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/JakeTRogers/depflow/internal/merge"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/merge"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 const maxCommandErrorOutput = 512

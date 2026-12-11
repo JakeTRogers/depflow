@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/selection"
 	"github.com/spf13/cobra"
 )
 

@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/planfile"
-	"github.com/JakeTRogers/depflow/internal/repo"
-	"github.com/JakeTRogers/depflow/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/planfile"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/selection"
 	"github.com/spf13/cobra"
 )
 
