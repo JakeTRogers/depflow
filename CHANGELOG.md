@@ -1,3 +1,15 @@
+## v3.1.0 (2026-12-11)
+
+### Feat
+
+- **cmd**: show release impact in scan and plan output
+- **planner**: order non-releasing PRs before releasing ones
+- **dependabot**: classify release impact from the title's commit type
+
+### Fix
+
+- place resume hint's execute flags after the subcommand
+
 ## v3.0.1 (2026-12-11)
 
 ### Fix
