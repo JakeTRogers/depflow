@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -58,13 +59,13 @@ func TestResumeHint(t *testing.T) {
 			goos:   "linux",
 			path:   "/my plans/it's.txt",
 			config: "/config files/settings.yaml",
-			want:   `To continue, run: depflow --repo=owner/repo --config='/config files/settings.yaml' --admin --show-timing=false execute --plan '/my plans/it'\''s.txt'`,
+			want:   `To continue, run: depflow --repo=owner/repo --config='/config files/settings.yaml' execute --admin --show-timing=false --plan '/my plans/it'\''s.txt'`,
 		},
 		{
 			goos:   "windows",
 			path:   `C:\my plans\it's.txt`,
 			config: `C:\config files\it's.yaml`,
-			want:   `To continue, run in PowerShell: depflow --repo='owner/repo' --config='C:\config files\it''s.yaml' --admin --show-timing='false' execute --plan 'C:\my plans\it''s.txt'`,
+			want:   `To continue, run in PowerShell: depflow --repo='owner/repo' --config='C:\config files\it''s.yaml' execute --admin --show-timing='false' --plan 'C:\my plans\it''s.txt'`,
 		},
 	}
 	for _, tc := range tests {
@@ -104,9 +105,9 @@ func TestExecuteWritesResumePlanAfterFailure(t *testing.T) {
 		t.Fatalf("error = %v, want ErrExecutionFailed", run.err)
 	}
 
-	hintPrefix := "To continue, run: depflow --repo=owner/repo --merge-method=squash --poll-interval=5s --show-timing execute --plan "
+	hintPrefix := "To continue, run: depflow --repo=owner/repo execute --merge-method=squash --poll-interval=5s --show-timing --plan "
 	if runtime.GOOS == "windows" {
-		hintPrefix = "To continue, run in PowerShell: depflow --repo='owner/repo' --merge-method='squash' --poll-interval='5s' --show-timing execute --plan "
+		hintPrefix = "To continue, run in PowerShell: depflow --repo='owner/repo' execute --merge-method='squash' --poll-interval='5s' --show-timing --plan "
 	}
 	for _, fragment := range []string{
 		"Not attempted: #10, #11\n",
@@ -257,9 +258,9 @@ func TestExecuteSkipFailedContinuesAndResumesFailedPRs(t *testing.T) {
 	if merges := fmt.Sprint(operator.Calls(githubtest.OpMerge)); merges != "[merge #10 merge #11]" {
 		t.Fatalf("merges = %s, want #10 and #11", merges)
 	}
-	hintPrefix := "To continue, run: depflow --repo=owner/repo --post-merge-delay=1ms --skip-failed execute --plan "
+	hintPrefix := "To continue, run: depflow --repo=owner/repo execute --post-merge-delay=1ms --skip-failed --plan "
 	if runtime.GOOS == "windows" {
-		hintPrefix = "To continue, run in PowerShell: depflow --repo='owner/repo' --post-merge-delay='1ms' --skip-failed execute --plan "
+		hintPrefix = "To continue, run in PowerShell: depflow --repo='owner/repo' execute --post-merge-delay='1ms' --skip-failed --plan "
 	}
 	for _, fragment := range []string{
 		"Merged: 2  Failed: #13\n",
@@ -274,4 +275,101 @@ func TestExecuteSkipFailedContinuesAndResumesFailedPRs(t *testing.T) {
 	if strings.Contains(run.stdout, "Not attempted") {
 		t.Fatalf("every PR was attempted:\n%s", run.stdout)
 	}
+}
+
+func TestResumeHintRunsThroughCobra(t *testing.T) {
+	t.Parallel()
+
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			t.Parallel()
+
+			// planFileFixture plans #13, #10, #11. --admin lets a failed pre-merge check through, so #13
+			// merges and its post-merge CI failure stops the run, leaving #10 and #11 unattempted.
+			operator := fakeGitHub(planFileFixture())
+			operator.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "failure"})
+			run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator, resumeDir: t.TempDir(), resumeGOOS: goos}, "",
+				"-v", "--repo", "owner/repo", "execute", "--merge-method", "squash", "--admin", "--show-timing", "--post-merge-delay", "1ms")
+			if !errors.Is(run.err, executor.ErrExecutionFailed) {
+				t.Fatalf("error = %v, want ErrExecutionFailed", run.err)
+			}
+			_, afterPrefix, found := strings.Cut(run.stdout, "To continue")
+			if !found {
+				t.Fatalf("stdout has no resume hint:\n%s", run.stdout)
+			}
+			hint, _, _ := strings.Cut(afterPrefix, "\n")
+
+			// The hinted command runs through a fresh root command. The dry run keeps it off GitHub,
+			// and the flags it parses must match the interrupted run's.
+			root := newRootCommand(commandDeps{lister: planFileFixture(), operator: githubtest.New()})
+			stdout := &bytes.Buffer{}
+			root.SetOut(stdout)
+			root.SetErr(&bytes.Buffer{})
+			root.SetArgs(append(hintArgs(t, "To continue"+hint, goos), "--dry-run"))
+			if err := root.Execute(); err != nil {
+				t.Fatalf("hinted command %q failed: %v\n%s", hint, err, stdout.String())
+			}
+			if !strings.Contains(stdout.String(), "Dry run: 2 PR(s) would be processed in this order:") {
+				t.Fatalf("hinted command %q did not run the resume plan:\n%s", hint, stdout.String())
+			}
+
+			execute, _, err := root.Find([]string{"execute"})
+			if err != nil {
+				t.Fatalf("Find(execute) error = %v", err)
+			}
+			for name, want := range map[string]string{"merge-method": "squash", "admin": "true", "show-timing": "true", "post-merge-delay": "1ms"} {
+				if got := execute.Flags().Lookup(name).Value.String(); got != want {
+					t.Errorf("execute --%s = %q, want %q from the interrupted run", name, got, want)
+				}
+			}
+			if got := root.PersistentFlags().Lookup("verbose").Value.String(); got != "1" {
+				t.Errorf("--verbose = %q, want 1 from the interrupted run", got)
+			}
+		})
+	}
+}
+
+// hintArgs splits the command of a resume hint into arguments the way the shell named by goos
+// does. It understands only the quoting shellQuote produces.
+func hintArgs(t *testing.T, hint, goos string) []string {
+	t.Helper()
+
+	_, command, found := strings.Cut(hint, "depflow ")
+	if !found {
+		t.Fatalf("hint has no depflow command: %q", hint)
+	}
+	var args []string
+	var arg strings.Builder
+	inArg, quoted := false, false
+	for i := 0; i < len(command); i++ {
+		c := command[i]
+		switch {
+		case quoted && c == '\'' && goos == "windows" && i+1 < len(command) && command[i+1] == '\'':
+			arg.WriteByte('\'')
+			i++
+		case quoted && c == '\'':
+			quoted = false
+		case quoted:
+			arg.WriteByte(c)
+		case c == '\'':
+			quoted, inArg = true, true
+		case c == ' ':
+			if inArg {
+				args = append(args, arg.String())
+				arg.Reset()
+				inArg = false
+			}
+		case c == '\\' && goos != "windows" && i+1 < len(command):
+			i++
+			arg.WriteByte(command[i])
+			inArg = true
+		default:
+			arg.WriteByte(c)
+			inArg = true
+		}
+	}
+	if inArg {
+		args = append(args, arg.String())
+	}
+	return args
 }

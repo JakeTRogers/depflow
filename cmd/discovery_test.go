@@ -77,8 +77,8 @@ func TestCommandsActOnTheClassificationDiscoveryReads(t *testing.T) {
 			args: []string{"scan"},
 			want: []string{
 				"Found 3 open Dependabot pull request(s)\n\n#21 build(deps-dev): bump ruff from 0.15.8 to 0.15.9 in the ci group\n",
-				"classification: ecosystem=uv change=patch grouped=yes type=development dev-tooling=yes security=no\n",
-				"classification: ecosystem=npm-and-yarn change=patch grouped=no type=production dev-tooling=no security=high\n",
+				"classification: ecosystem=uv change=patch release=non-releasing grouped=yes type=development dev-tooling=yes security=no\n",
+				"classification: ecosystem=npm-and-yarn change=patch release=unknown grouped=no type=production dev-tooling=no security=high\n",
 			},
 		},
 		{
@@ -86,10 +86,10 @@ func TestCommandsActOnTheClassificationDiscoveryReads(t *testing.T) {
 			args: []string{"plan", "--details"},
 			want: []string{
 				"1. #21 [developer-tooling] build(deps-dev): bump ruff from 0.15.8 to 0.15.9 in the ci group\n" +
-					"   signals: ecosystem=uv change=patch grouped=yes type=development dev-tooling=yes security=no\n",
+					"   signals: ecosystem=uv change=patch release=non-releasing grouped=yes type=development dev-tooling=yes security=no\n",
 				"   reason: grouped update of development dependencies only\n",
 				"#22 [patch] Bump axios from 1.6.0 to 1.6.1\n" +
-					"   signals: ecosystem=npm-and-yarn change=patch grouped=no type=production dev-tooling=no security=high\n",
+					"   signals: ecosystem=npm-and-yarn change=patch release=unknown grouped=no type=production dev-tooling=no security=high\n",
 			},
 		},
 		{

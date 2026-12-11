@@ -51,6 +51,18 @@ func rerunWithRepoHint(suffix string) string {
 	return rerunWithRepoFlagHint + " " + suffix
 }
 
+// formatSignals renders the classification fields that scan and plan print on their signal lines.
+func formatSignals(classification dependabot.Classification) string {
+	return fmt.Sprintf("ecosystem=%s change=%s release=%s grouped=%s type=%s dev-tooling=%s security=%s",
+		displayOrUnknown(classification.Ecosystem),
+		classification.EffectiveChangeKind(),
+		displayOrUnknown(string(classification.ReleaseImpact)),
+		yesNo(classification.Grouped),
+		displayOrUnknown(string(classification.DependencyType)),
+		yesNo(classification.DeveloperTooling),
+		securityLabel(classification.Security))
+}
+
 func sanitize(value string) string {
 	return terminal.Sanitize(value)
 }

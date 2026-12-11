@@ -130,7 +130,7 @@ func writeCompactPlan(writer io.Writer, plan planner.Plan) error {
 	}
 
 	var builder strings.Builder
-	builder.WriteString("ORDER\tPR\tBUCKET\tECOSYSTEM\tDEPENDENCY\tCHANGE")
+	builder.WriteString("ORDER\tPR\tBUCKET\tECOSYSTEM\tDEPENDENCY\tCHANGE\tRELEASE")
 	if showSecurity {
 		builder.WriteString("\tSECURITY")
 	}
@@ -141,9 +141,10 @@ func writeCompactPlan(writer io.Writer, plan planner.Plan) error {
 		if strings.TrimSpace(dependency) == "" {
 			dependency = item.PR.Title
 		}
-		fmt.Fprintf(&builder, "%d\t#%d\t%s\t%s\t%s\t%s", index+1, item.PR.Number,
+		fmt.Fprintf(&builder, "%d\t#%d\t%s\t%s\t%s\t%s\t%s", index+1, item.PR.Number,
 			planCell(string(item.Bucket)), planCell(classification.Ecosystem),
-			planCell(dependency), planCell(string(classification.EffectiveChangeKind())))
+			planCell(dependency), planCell(string(classification.EffectiveChangeKind())),
+			displayOrUnknown(string(classification.ReleaseImpact)))
 		if showSecurity {
 			security := "-"
 			if classification.Security.Update {
@@ -180,13 +181,7 @@ func writePlannedPR(writer io.Writer, index int, item planner.PlannedPR) error {
 
 	var builder strings.Builder
 	fmt.Fprintf(&builder, "%d. #%d [%s] %s\n", index, item.PR.Number, item.Bucket, title)
-	fmt.Fprintf(&builder, "   signals: ecosystem=%s change=%s grouped=%s type=%s dev-tooling=%s security=%s\n",
-		displayOrUnknown(classification.Ecosystem),
-		classification.EffectiveChangeKind(),
-		yesNo(classification.Grouped),
-		displayOrUnknown(string(classification.DependencyType)),
-		yesNo(classification.DeveloperTooling),
-		securityLabel(classification.Security))
+	fmt.Fprintf(&builder, "   signals: %s\n", formatSignals(classification))
 	if dependencyName != "" {
 		fmt.Fprintf(&builder, "   dependency: %s\n", dependencyName)
 	}

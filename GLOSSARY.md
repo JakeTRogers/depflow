@@ -1,6 +1,6 @@
 # depflow
 
-depflow takes a repository's open Dependabot pull requests, orders them from lowest to highest risk, and merges them one at a time, waiting for CI before and after each merge.
+depflow takes a repository's open Dependabot pull requests, orders them by whether they call for a release and then from lowest to highest risk, and merges them one at a time, waiting for CI before and after each merge.
 
 ## Language
 
@@ -36,6 +36,14 @@ _Avoid_: primary package, main dependency
 The semantic-version impact of a PR: patch, minor, major, or unknown. A grouped update whose update list contains a major bump has change kind major.
 _Avoid_: bump type, update type, severity
 
+**Commit type**:
+The Conventional Commits type that prefixes a Dependabot PR's title, such as `fix`, `build`, or `ci`. A title without such a prefix has none.
+_Avoid_: commit prefix, PR type
+
+**Release impact**:
+Whether merging a PR calls for a new release of the **Repository**, judged from its **commit type**: releasing for `feat`, `fix`, `perf`, `refactor`, or any type marked breaking with `!`; non-releasing for any other type; unknown without a commit type. It is unrelated to the **change kind**, which describes the dependency's own version change.
+_Avoid_: version bump, bump type, release type
+
 **Commit update**:
 A PR that moves a dependency from one commit SHA to another rather than between versions. Its change kind is unknown.
 _Avoid_: SHA bump
@@ -61,17 +69,17 @@ The mark that a PR updates a build, lint, or test tool, so it should be merged b
 _Avoid_: dev dependency, low-risk hint
 
 **Classification**:
-Everything depflow infers about a PR: its ecosystem, dependencies, change kind, grouping, dependency type, developer-tooling hint, and security status.
+Everything depflow infers about a PR: its ecosystem, dependencies, change kind, grouping, dependency type, developer-tooling hint, security status, and **release impact**.
 _Avoid_: metadata, signals
 
 ### Planning
 
 **Bucket**:
-The processing stage that sets a PR's place in the plan. The ci and developer-tooling buckets run first so every later PR is validated against the updated pipeline; the rest run from lowest to highest risk: patch, minor, grouped, unknown, major. Risk outranks sequencing: a major or grouped PR belongs to the riskiest of those buckets even when it is also a ci or developer-tooling update. The one exception is a grouped update of development dependencies only, which belongs to developer-tooling unless it contains a major bump.
+The processing stage that sets a PR's place within its **release impact** group of the **plan**. The ci and developer-tooling buckets run first so every later PR is validated against the updated pipeline; the rest run from lowest to highest risk: patch, minor, grouped, unknown, major. Risk outranks sequencing: a major or grouped PR belongs to the riskiest of those buckets even when it is also a ci or developer-tooling update. The one exception is a grouped update of development dependencies only, which belongs to developer-tooling unless it contains a major bump.
 _Avoid_: tier, category, priority, risk level
 
 **Plan**:
-The ordered list of Dependabot PRs that one run will process.
+The ordered list of Dependabot PRs that one run will process: non-releasing PRs first, then those of unknown **release impact**, then releasing ones, each group in **bucket** order.
 _Avoid_: queue, schedule
 
 **Plan file**:

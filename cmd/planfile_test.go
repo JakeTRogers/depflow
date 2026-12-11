@@ -326,6 +326,26 @@ func TestExecutePlanFileDryRunFollowsFileOrder(t *testing.T) {
 	assertOperatorUnused(t, operator)
 }
 
+func TestExecutePlanFileKeepsOrderAcrossReleaseImpacts(t *testing.T) {
+	t.Parallel()
+
+	// A fresh plan would run #22 (ci) and #21 (build) before #20 (fix), because only #20 releases.
+	// The file's order must win.
+	lister := &fakeLister{pullRequests: []githubcli.PullRequest{
+		dependabotPullRequest(20, "fix(deps): bump lodash from 4.17.20 to 4.17.21", "dependabot/npm_and_yarn/lodash-4.17.21", false),
+		dependabotPullRequest(21, "build(deps): bump axios from 1.6.0 to 1.7.0", "dependabot/npm_and_yarn/axios-1.7.0", false),
+		dependabotPullRequest(22, "ci(actions): bump actions/checkout from 4.1.0 to 4.1.1", "dependabot/github_actions/actions/checkout-4.1.1", false),
+	}}
+	path := writeTestPlan(t, "repo owner/repo", "pick #20", "pick #21", "pick #22")
+	run := runWithDeps(t, commandDeps{lister: lister, operator: githubtest.New()}, "", "--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
+	if run.err != nil {
+		t.Fatalf("Execute() error = %v\n%s", run.err, run.stdout)
+	}
+	if got, want := dryRunNumbers(run.stdout), []string{"#20", "#21", "#22"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("dry run order = %v, want the file's order %v:\n%s", got, want, run.stdout)
+	}
+}
+
 func TestExecutePlanFileReportsDroppedAndDriftedPRs(t *testing.T) {
 	t.Parallel()
 

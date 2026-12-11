@@ -86,12 +86,14 @@ func TestWriteCompactPlan(t *testing.T) {
 			plan: planner.Plan{Items: []planner.PlannedPR{
 				{PR: dependabot.PR{Number: 7, Classification: dependabot.Classification{
 					Ecosystem: "npm-and-yarn", DependencyName: "frontend group", ContainsMajorUpdate: true,
+					ReleaseImpact: dependabot.ReleaseNonReleasing,
 				}}, Bucket: planner.BucketMajor},
 				{PR: dependabot.PR{Number: 3, Classification: dependabot.Classification{
 					Ecosystem: "go-modules", DependencyName: "github.com/pkg/errors", ChangeKind: dependabot.ChangePatch,
+					ReleaseImpact: dependabot.ReleaseReleasing,
 				}}, Bucket: planner.BucketPatch},
 			}},
-			want: "ORDER PR BUCKET ECOSYSTEM DEPENDENCY CHANGE\n1 #7 major npm-and-yarn frontend group major\n2 #3 patch go-modules github.com/pkg/errors patch\n",
+			want: "ORDER PR BUCKET ECOSYSTEM DEPENDENCY CHANGE RELEASE\n1 #7 major npm-and-yarn frontend group major non-releasing\n2 #3 patch go-modules github.com/pkg/errors patch releasing\n",
 		},
 		{
 			name: "sanitize whitespace and preserve long identifiers",
@@ -102,7 +104,7 @@ func TestWriteCompactPlan(t *testing.T) {
 				{PR: dependabot.PR{Number: 1, Title: "Fallback\n\ttitle\r\x07"}, Bucket: planner.BucketUnknown},
 				{PR: dependabot.PR{Number: 4}, Bucket: planner.BucketUnknown},
 			}},
-			want: "ORDER PR BUCKET ECOSYSTEM DEPENDENCY CHANGE\n1 #2 minor npm-and-yarn " + longDependency + " name minor\n2 #1 unknown unknown Fallback title unknown\n3 #4 unknown unknown unknown unknown\n",
+			want: "ORDER PR BUCKET ECOSYSTEM DEPENDENCY CHANGE RELEASE\n1 #2 minor npm-and-yarn " + longDependency + " name minor unknown\n2 #1 unknown unknown Fallback title unknown unknown\n3 #4 unknown unknown unknown unknown unknown\n",
 		},
 	}
 	for _, test := range tests {
@@ -309,7 +311,7 @@ func TestSecuritySignalInOutputs(t *testing.T) {
 			name:       "compact table shows SECURITY column",
 			alerts:     []githubcli.DependabotAlert{axiosAlert},
 			args:       []string{"plan"},
-			wantStdout: []string{"CHANGE  SECURITY\n", "#11  minor   npm-and-yarn    axios             minor   high\n", "#10  patch   npm-and-yarn    lodash            patch   -\n"},
+			wantStdout: []string{"CHANGE  RELEASE  SECURITY\n", "#11  minor   npm-and-yarn    axios             minor   unknown  high\n", "#10  patch   npm-and-yarn    lodash            patch   unknown  -\n"},
 		},
 		{
 			name:       "no SECURITY column without security updates",
