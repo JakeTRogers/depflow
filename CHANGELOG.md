@@ -1,3 +1,9 @@
+## v3.1.1 (2026-12-11)
+
+### Fix
+
+- **executor**: fail a PR whose Dependabot rebase request is ignored
+
 ## v3.1.0 (2026-12-11)
 
 ### Feat
