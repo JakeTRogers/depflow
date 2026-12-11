@@ -3,6 +3,8 @@ package githubcli
 import (
 	"context"
 	"fmt"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // WorkflowRun represents a GitHub Actions workflow run.
@@ -16,7 +18,7 @@ type WorkflowRun struct {
 }
 
 // ListWorkflowRuns returns recent workflow runs for a branch.
-func (c *client) ListWorkflowRuns(ctx context.Context, repo string, branch string) ([]WorkflowRun, error) {
+func (c *client) ListWorkflowRuns(ctx context.Context, repository repo.Repository, branch string) ([]WorkflowRun, error) {
 	args := []string{
 		"run",
 		"list",
@@ -25,9 +27,7 @@ func (c *client) ListWorkflowRuns(ctx context.Context, repo string, branch strin
 		"--json",
 		"name,status,conclusion,headSha,event,startedAt",
 	}
-	if repo != "" {
-		args = append(args, "--repo", repo)
-	}
+	args = append(args, repository.RepoArgs()...)
 
 	var runs []WorkflowRun
 	if err := c.runJSON(ctx, &runs, args...); err != nil {

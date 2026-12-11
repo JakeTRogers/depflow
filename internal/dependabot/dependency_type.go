@@ -21,6 +21,16 @@ const (
 	DependencyIndirect DependencyType = "indirect"
 )
 
+// ParseDependencyType parses a case-insensitive --dependency-type flag value into a DependencyType.
+func ParseDependencyType(value string) (DependencyType, bool) {
+	switch dependencyType := DependencyType(strings.ToLower(strings.TrimSpace(value))); dependencyType {
+	case DependencyProduction, DependencyDevelopment, DependencyIndirect, DependencyUnknown:
+		return dependencyType, true
+	default:
+		return "", false
+	}
+}
+
 const (
 	metadataStart = "---\nupdated-dependencies:"
 	metadataEnd   = "\n..."

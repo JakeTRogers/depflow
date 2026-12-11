@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/githubtest"
+	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
 )
 
@@ -267,7 +270,7 @@ func TestPrintResultShowTimingIncludesDuration(t *testing.T) {
 
 	result := &executor.Result{Processed: []executor.PRResult{{
 		Item:     planner.PlannedPR{PR: dependabot.PR{Number: 9, Title: "Bump foo"}},
-		Status:   "merged",
+		Outcome:  executor.OutcomeMerged,
 		Duration: 90 * time.Second,
 	}}}
 
@@ -288,29 +291,87 @@ func TestPrintResultShowTimingIncludesDuration(t *testing.T) {
 	}
 }
 
-func TestListOpenPullRequestsForDiscoveryCapsGrowth(t *testing.T) {
+// axiosAlert is an alert that marks #11 (axios, minor) in planFileFixture as a high-severity
+// security update.
+var axiosAlert = githubcli.DependabotAlert{Ecosystem: "npm", Package: "axios", Severity: "high"}
+
+func TestSecuritySignalInOutputs(t *testing.T) {
 	t.Parallel()
 
-	pullRequests := make([]githubcli.PullRequest, maxDiscoveryPullRequestLimit*2)
-	lister := &fakeLister{pullRequests: pullRequests, respectLimit: true}
-	opts := &commandOptions{limit: 1}
+	tests := []struct {
+		name       string
+		alerts     []githubcli.DependabotAlert
+		args       []string
+		wantStdout []string
+		wantAbsent []string
+	}{
+		{
+			name:       "compact table shows SECURITY column",
+			alerts:     []githubcli.DependabotAlert{axiosAlert},
+			args:       []string{"plan"},
+			wantStdout: []string{"CHANGE  SECURITY\n", "#11  minor   npm-and-yarn    axios             minor   high\n", "#10  patch   npm-and-yarn    lodash            patch   -\n"},
+		},
+		{
+			name:       "no SECURITY column without security updates",
+			args:       []string{"plan"},
+			wantAbsent: []string{"SECURITY"},
+		},
+		{
+			name:       "details show signal and reason",
+			alerts:     []githubcli.DependabotAlert{axiosAlert},
+			args:       []string{"plan", "--details"},
+			wantStdout: []string{"dev-tooling=no security=high\n", "reason: minor update from 1.6.0 to 1.7.0; fixes a high-severity Dependabot alert\n", "dev-tooling=no security=no\n"},
+		},
+		{
+			name:       "security-only filters to security updates",
+			alerts:     []githubcli.DependabotAlert{axiosAlert},
+			args:       []string{"plan", "--security-only"},
+			wantStdout: []string{"Planned order for 1 Dependabot pull request(s)", "#11", "#10 Bump lodash from 4.17.20 to 4.17.21 — not a security update (--security-only)"},
+		},
+	}
 
-	prs, err := listOpenPullRequestsForDiscovery(t.Context(), commandDeps{lister: lister}, opts)
-	if err != nil {
-		t.Fatalf("listOpenPullRequestsForDiscovery() error = %v", err)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := fakeGitHub(planFileFixture())
+			for _, alert := range test.alerts {
+				fake.AddAlert(alert)
+			}
+			run := runWithDeps(t, commandDeps{lister: fake}, "", append([]string{"--repo", "owner/repo"}, test.args...)...)
+			if run.err != nil {
+				t.Fatalf("Execute() error = %v", run.err)
+			}
+			for _, fragment := range test.wantStdout {
+				if !strings.Contains(run.stdout, fragment) {
+					t.Fatalf("stdout missing %q:\n%s", fragment, run.stdout)
+				}
+			}
+			for _, fragment := range test.wantAbsent {
+				if strings.Contains(run.stdout+run.stderr, fragment) {
+					t.Fatalf("output should not contain %q:\n%s%s", fragment, run.stdout, run.stderr)
+				}
+			}
+			if repos := callRepos(fake, githubtest.OpListAlerts); !reflect.DeepEqual(repos, []string{"github.com/owner/repo"}) {
+				t.Fatalf("alert lookups = %v, want one for github.com/owner/repo", repos)
+			}
+		})
 	}
-	if len(prs) != maxDiscoveryPullRequestLimit {
-		t.Fatalf("len(prs) = %d, want %d", len(prs), maxDiscoveryPullRequestLimit)
+}
+
+func TestPlanFileNotesSecurityUpdates(t *testing.T) {
+	t.Parallel()
+
+	fake := fakeGitHub(planFileFixture())
+	fake.AddAlert(axiosAlert)
+	run := runWithDeps(t, commandDeps{lister: fake}, "", "--repo", "owner/repo", "plan", "-o", "-")
+	if run.err != nil {
+		t.Fatalf("Execute() error = %v", run.err)
 	}
-	if len(lister.limits) == 0 {
-		t.Fatal("ListOpenPullRequests() was not called")
+	if !strings.Contains(run.stdout, "pick #11 [minor] Bump axios from 1.6.0 to 1.7.0  # security: high\n") {
+		t.Fatalf("plan file missing security note:\n%s", run.stdout)
 	}
-	if got := lister.limits[len(lister.limits)-1]; got != maxDiscoveryPullRequestLimit {
-		t.Fatalf("final discovery limit = %d, want %d", got, maxDiscoveryPullRequestLimit)
-	}
-	for _, limit := range lister.limits {
-		if limit > maxDiscoveryPullRequestLimit {
-			t.Fatalf("discovery requested limit %d above cap %d", limit, maxDiscoveryPullRequestLimit)
-		}
+	if _, err := planfile.Parse(strings.NewReader(run.stdout)); err != nil {
+		t.Fatalf("plan file with security notes does not parse: %v", err)
 	}
 }

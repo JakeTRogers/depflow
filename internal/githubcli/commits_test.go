@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestFirstCommitMessagesReadsEachPullRequestsFirstCommit(t *testing.T) {
@@ -19,7 +21,7 @@ func TestFirstCommitMessagesReadsEachPullRequestsFirstCommit(t *testing.T) {
 	}}}`)}
 	client := newClient(executor)
 
-	messages, err := client.FirstCommitMessages(context.Background(), "owner/repo", []int{7, 9, 11})
+	messages, err := client.FirstCommitMessages(context.Background(), ownerRepo, []int{7, 9, 11})
 	if err != nil {
 		t.Fatalf("FirstCommitMessages() error = %v", err)
 	}
@@ -47,14 +49,14 @@ func TestFirstCommitMessagesResolvesRepositoryArguments(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		repo      string
+		repo      repo.Repository
 		wantPairs [][2]string
 	}{
-		{repo: "owner/repo", wantPairs: [][2]string{{"-f", "owner=owner"}, {"-f", "name=repo"}}},
-		{repo: "ghe.example.com/owner/repo", wantPairs: [][2]string{{"--hostname", "ghe.example.com"}, {"-f", "owner=owner"}, {"-f", "name=repo"}}},
+		{repo: ownerRepo, wantPairs: [][2]string{{"--hostname", "github.com"}, {"-f", "owner=owner"}, {"-f", "name=repo"}}},
+		{repo: repo.MustParse("ghe.example.com/owner/repo", ""), wantPairs: [][2]string{{"--hostname", "ghe.example.com"}, {"-f", "owner=owner"}, {"-f", "name=repo"}}},
 	}
 	for _, test := range tests {
-		t.Run(test.repo, func(t *testing.T) {
+		t.Run(test.repo.String(), func(t *testing.T) {
 			t.Parallel()
 
 			executor := &stubExecutor{output: []byte(`{"data":{"repository":{}}}`)}
@@ -83,7 +85,7 @@ func TestFirstCommitMessagesBatchesWithinTheGraphQLNodeLimit(t *testing.T) {
 		[]byte(`{"data":{"repository":{"pr250":{"commits":{"nodes":[{"commit":{"message":"third"}}]}}}}}`),
 	}}
 
-	messages, err := newClient(executor).FirstCommitMessages(context.Background(), "owner/repo", numbers)
+	messages, err := newClient(executor).FirstCommitMessages(context.Background(), ownerRepo, numbers)
 	if err != nil {
 		t.Fatalf("FirstCommitMessages() error = %v", err)
 	}
@@ -106,7 +108,7 @@ func TestFirstCommitMessagesSkipsTheCallWithoutPullRequests(t *testing.T) {
 	t.Parallel()
 
 	executor := &stubExecutor{}
-	messages, err := newClient(executor).FirstCommitMessages(context.Background(), "owner/repo", nil)
+	messages, err := newClient(executor).FirstCommitMessages(context.Background(), ownerRepo, nil)
 	if err != nil || len(messages) != 0 || len(executor.calls) != 0 {
 		t.Fatalf("FirstCommitMessages(nil) = %v, %v with %d calls; want empty, nil, 0 calls", messages, err, len(executor.calls))
 	}
@@ -117,14 +119,13 @@ func TestFirstCommitMessagesReportsErrors(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		repo     string
+		repo     repo.Repository
 		executor *stubExecutor
 		want     string
 	}{
-		{name: "gh failure", repo: "owner/repo", executor: &stubExecutor{err: errors.New("boom")}, want: "reading first commit messages: running gh api graphql: boom"},
-		{name: "bad JSON", repo: "owner/repo", executor: &stubExecutor{output: []byte(`{`)}, want: "reading first commit messages: decoding gh api graphql JSON"},
-		{name: "bad repo", repo: "a/b/c/d", executor: &stubExecutor{}, want: "reading first commit messages: repo must be in OWNER/REPO or HOST/OWNER/REPO format"},
-		{name: "empty repo", repo: "", executor: &stubExecutor{}, want: "reading first commit messages: repo must be in OWNER/REPO or HOST/OWNER/REPO format"},
+		{name: "gh failure", repo: ownerRepo, executor: &stubExecutor{err: errors.New("boom")}, want: "reading first commit messages: running gh api graphql: boom"},
+		{name: "bad JSON", repo: ownerRepo, executor: &stubExecutor{output: []byte(`{`)}, want: "reading first commit messages: decoding gh api graphql JSON"},
+		{name: "no repository", executor: &stubExecutor{}, want: "reading first commit messages: no repository given"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

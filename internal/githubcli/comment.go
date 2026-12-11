@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // CommentOnPR posts a comment on the given pull request.
-func (c *client) CommentOnPR(ctx context.Context, repo string, number int, body string) error {
+func (c *client) CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error {
 	args := []string{
 		"pr",
 		"comment",
@@ -15,9 +17,7 @@ func (c *client) CommentOnPR(ctx context.Context, repo string, number int, body 
 		"--body",
 		body,
 	}
-	if repo != "" {
-		args = append(args, "--repo", repo)
-	}
+	args = append(args, repository.RepoArgs()...)
 
 	if _, err := c.exec.Run(ctx, args...); err != nil {
 		return fmt.Errorf("commenting on pull request #%d: %w", number, err)

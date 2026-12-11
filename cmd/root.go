@@ -8,38 +8,32 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/JakeTRogers/depflow/internal/discovery"
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 )
 
-type prLister interface {
-	ListOpenPullRequests(ctx context.Context, repo string, limit int) ([]githubcli.PullRequest, error)
-	FirstCommitMessages(ctx context.Context, repo string, numbers []int) (map[int]string, error)
-}
-
 type prOperator interface {
 	executor.Operator
-	ReadMergeCapabilities(ctx context.Context, repo string) (githubcli.MergeCapabilities, error)
+	ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (githubcli.MergeCapabilities, error)
 }
 
 type repoResolver interface {
-	ResolveRepo(ctx context.Context) (string, error)
-}
-
-type alertLister interface {
-	ListOpenDependabotAlerts(ctx context.Context, repo string) ([]githubcli.DependabotAlert, error)
+	ResolveRepo(ctx context.Context) (repo.Repository, error)
 }
 
 type commandDeps struct {
-	lister   prLister
+	// lister reads the open PRs, first commits and Dependabot alerts that discovery classifies.
+	lister   discovery.Source
 	operator prOperator
 	resolver repoResolver
 	editor   planEditor
-	// alerts reads Dependabot security alerts; nil leaves every PR's security status unknown.
-	alerts alertLister
 	// resumeDir is where execute writes a resume plan after stopping early; empty disables it.
 	resumeDir string
+	// getenv reads the environment, such as GH_HOST; nil reads an empty environment.
+	getenv func(string) string
 }
 
 type commandOptions struct {
@@ -53,6 +47,7 @@ type commandOptions struct {
 	excludeDependencies []string
 	requireLabels       []string
 	excludeLabels       []string
+	dependencyTypes     []string
 	skipGrouped         bool
 	securityOnly        bool
 }
@@ -67,8 +62,8 @@ func defaultDeps() (commandDeps, error) {
 		operator:  client,
 		resolver:  client,
 		editor:    newTerminalEditor(),
-		alerts:    client,
 		resumeDir: os.TempDir(),
+		getenv:    os.Getenv,
 	}, nil
 }
 
@@ -92,6 +87,10 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 	cmd.PersistentFlags().StringSliceVar(&opts.excludeDependencies, "exclude-dependency", nil, "exclude PRs whose dependency name contains one of these substrings (repeatable or comma-separated)")
 	cmd.PersistentFlags().StringSliceVar(&opts.requireLabels, "require-label", nil, "only include PRs that have all of these labels (repeatable or comma-separated)")
 	cmd.PersistentFlags().StringSliceVar(&opts.excludeLabels, "exclude-label", nil, "exclude PRs that have any of these labels (repeatable or comma-separated)")
+	cmd.PersistentFlags().StringSliceVar(&opts.dependencyTypes, "dependency-type", nil, "only include PRs of these dependency types: production, development, indirect, unknown (repeatable or comma-separated)")
+	if err := cmd.RegisterFlagCompletionFunc("dependency-type", dependencyTypeCompletions); err != nil {
+		panic(err)
+	}
 	cmd.PersistentFlags().BoolVar(&opts.skipGrouped, "skip-grouped", false, "exclude grouped Dependabot updates")
 	cmd.PersistentFlags().BoolVar(&opts.securityOnly, "security-only", false, "only include PRs that update a package with an open Dependabot security alert")
 

@@ -5,17 +5,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/JakeTRogers/depflow/internal/config"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // MergeCapabilities lists repository-wide enabled methods, not branch permissions.
 type MergeCapabilities struct {
-	Repo    string
+	Repo    repo.Repository
 	Methods []string
 }
 
@@ -55,14 +55,14 @@ type capabilityResponse struct {
 }
 
 func (response capabilityResponse) capabilities() (MergeCapabilities, error) {
-	repo, err := repositoryFromURL(response.URL)
+	repository, err := repo.FromURL(response.URL)
 	if err != nil {
-		return MergeCapabilities{}, err
+		return MergeCapabilities{}, fmt.Errorf("GitHub returned an unexpected repository: %w", err)
 	}
 	if response.MergeCommitAllowed == nil || response.SquashMergeAllowed == nil || response.RebaseMergeAllowed == nil {
 		return MergeCapabilities{}, errors.New("GitHub returned incomplete merge capabilities")
 	}
-	caps := MergeCapabilities{Repo: repo}
+	caps := MergeCapabilities{Repo: repository}
 	for _, entry := range []struct {
 		name    string
 		allowed bool
@@ -74,19 +74,12 @@ func (response capabilityResponse) capabilities() (MergeCapabilities, error) {
 	return caps, nil
 }
 
-func repositoryFromURL(raw string) (string, error) {
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
-		return "", fmt.Errorf("GitHub returned an invalid repository URL %q", raw)
-	}
-	return config.CanonicalRepo(parsed.Host + parsed.Path)
-}
-
-// ReadMergeCapabilities resolves the host and repository in the same gh request.
-func (c *client) ReadMergeCapabilities(ctx context.Context, repo string) (MergeCapabilities, error) {
+// ReadMergeCapabilities reads which merge methods repository enables; for the zero Repository, gh
+// infers the repository and the result names it.
+func (c *client) ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (MergeCapabilities, error) {
 	args := []string{"repo", "view"}
-	if repo != "" {
-		args = append(args, repo)
+	if !repository.IsZero() {
+		args = append(args, repository.String())
 	}
 	args = append(args, "--json", "url,mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed")
 	var response capabilityResponse
@@ -97,12 +90,11 @@ func (c *client) ReadMergeCapabilities(ctx context.Context, repo string) (MergeC
 }
 
 // CheckMergeAllowed refreshes repository permissions and rejects queue-managed PRs.
-func (c *client) CheckMergeAllowed(ctx context.Context, repo string, number int, method string) error {
-	canonical, err := config.CanonicalRepo(repo)
+func (c *client) CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method string) error {
+	args, err := apiArgs(repository, graphqlEndpoint)
 	if err != nil {
-		return err
+		return fmt.Errorf("checking merge policy for PR #%d: %w", number, err)
 	}
-	parts := strings.Split(canonical, "/")
 	const query = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){url mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number){isMergeQueueEnabled}}}`
 	var response struct {
 		Data struct {
@@ -117,8 +109,8 @@ func (c *client) CheckMergeAllowed(ctx context.Context, repo string, number int,
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := c.runJSON(ctx, &response, "api", "graphql", "--hostname", parts[0], "-f", "query="+query,
-		"-f", "owner="+parts[1], "-f", "name="+parts[2], "-F", "number="+strconv.Itoa(number)); err != nil {
+	args = append(args, "-f", "query="+query, "-F", "number="+strconv.Itoa(number))
+	if err := c.runJSON(ctx, &response, args...); err != nil {
 		return fmt.Errorf("checking merge policy for PR #%d: %w", number, err)
 	}
 	if len(response.Errors) > 0 {

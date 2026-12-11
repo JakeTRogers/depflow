@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestApprovePullRequest(t *testing.T) {
@@ -14,7 +16,7 @@ func TestApprovePullRequest(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.ApprovePullRequest(context.Background(), "", 42)
+	err := client.ApprovePullRequest(context.Background(), repo.Repository{}, 42)
 	if err != nil {
 		t.Fatalf("ApprovePullRequest() error = %v", err)
 	}
@@ -39,7 +41,7 @@ func TestApprovePullRequestWithRepo(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.ApprovePullRequest(context.Background(), "owner/repo", 42)
+	err := client.ApprovePullRequest(context.Background(), ownerRepo, 42)
 	if err != nil {
 		t.Fatalf("ApprovePullRequest() error = %v", err)
 	}
@@ -50,7 +52,7 @@ func TestApprovePullRequestWithRepo(t *testing.T) {
 		"42",
 		"--approve",
 		"--repo",
-		"owner/repo",
+		"github.com/owner/repo",
 	}
 	if len(executor.calls) != 1 {
 		t.Fatalf("len(calls) = %d, want 1", len(executor.calls))
@@ -65,7 +67,7 @@ func TestApprovePullRequestWrapsErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{err: errors.New("boom")})
 
-	err := client.ApprovePullRequest(context.Background(), "", 42)
+	err := client.ApprovePullRequest(context.Background(), repo.Repository{}, 42)
 	if err == nil {
 		t.Fatal("ApprovePullRequest() error = nil, want non-nil")
 	}

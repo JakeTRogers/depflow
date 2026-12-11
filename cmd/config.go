@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/JakeTRogers/depflow/internal/config"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -20,24 +21,23 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 	parent := &cobra.Command{Use: "config", Short: "Manage global and repository preferences"}
 	parent.PersistentFlags().BoolVar(&local, "local", false, "select the repository inferred by gh (settings stay in the user config)")
 	parent.PersistentFlags().BoolVar(&global, "global", false, "select global preferences (the default)")
-	scope := func(cmd *cobra.Command) (string, error) {
+	// scope returns the repository whose preferences a command selects; the zero Repository
+	// selects global preferences.
+	scope := func(cmd *cobra.Command) (repo.Repository, error) {
 		if global && (local || cmd.Flags().Changed("repo")) || local && cmd.Flags().Changed("repo") {
-			return "", errors.New("choose only one of --global, --local, or --repo")
+			return repo.Repository{}, errors.New("choose only one of --global, --local, or --repo")
 		}
-		if !local && !cmd.Flags().Changed("repo") {
-			return "", nil
-		}
-		repo := opts.repo
 		if local {
-			resolved, err := resolveRepo(cmd.Context(), deps, "")
-			if err != nil {
-				return "", err
-			}
-			repo = resolved
-		} else if strings.Count(repo, "/") == 1 && os.Getenv("GH_HOST") != "" {
-			repo = os.Getenv("GH_HOST") + "/" + repo
+			return resolveRepository(cmd.Context(), deps, repo.Repository{})
 		}
-		return config.CanonicalRepo(repo)
+		if !cmd.Flags().Changed("repo") {
+			return repo.Repository{}, nil
+		}
+		repository, err := repo.Parse(opts.repo, defaultHost(deps))
+		if err != nil {
+			return repo.Repository{}, fmt.Errorf("--repo: %w", err)
+		}
+		return repository, nil
 	}
 
 	var format string
@@ -48,7 +48,7 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if format != "text" && format != "json" {
 				return fmt.Errorf("unsupported output format %q (want text or json)", format)
 			}
-			repo, err := scope(cmd)
+			repository, err := scope(cmd)
 			if err != nil {
 				return err
 			}
@@ -56,13 +56,13 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			value, err := document.Resolve(repo, "", false)
+			value, err := document.Resolve(repository, "", false)
 			if err != nil {
 				return err
 			}
 			var output any = map[string]string{config.MergeMethod: value.Value}
 			if showOrigin {
-				output = map[string]any{"path": path, "scope": scopeName(repo), config.MergeMethod: value}
+				output = map[string]any{"path": path, "scope": scopeName(repository), config.MergeMethod: value}
 			}
 			var data []byte
 			if format == "json" {
@@ -87,7 +87,7 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if args[0] != config.MergeMethod {
 				return fmt.Errorf("unknown config key %q", args[0])
 			}
-			repo, err := scope(cmd)
+			repository, err := scope(cmd)
 			if err != nil {
 				return err
 			}
@@ -95,7 +95,7 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			value, err := document.Resolve(repo, "", false)
+			value, err := document.Resolve(repository, "", false)
 			if err != nil {
 				return err
 			}
@@ -105,7 +105,7 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 	set := &cobra.Command{
 		Use: "set <key> <value>", Short: "Save a preference in the selected scope", Args: cobra.ExactArgs(2), ValidArgsFunction: configCompletions,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, err := scope(cmd)
+			repository, err := scope(cmd)
 			if err != nil {
 				return err
 			}
@@ -113,17 +113,17 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := config.Update(path, func(document *config.Document) error { return document.Set(repo, args[0], args[1]) }); err != nil {
+			if err := config.Update(path, func(document *config.Document) error { return document.Set(repository, args[0], args[1]) }); err != nil {
 				return err
 			}
-			return printLine(cmd.OutOrStdout(), fmt.Sprintf("Set %s = %s (%s)", args[0], args[1], scopeName(repo)))
+			return printLine(cmd.OutOrStdout(), fmt.Sprintf("Set %s = %s (%s)", args[0], args[1], scopeName(repository)))
 		},
 	}
 	var yes bool
 	reset := &cobra.Command{
 		Use: "reset [key]", Short: "Remove saved overrides from the selected scope", Args: cobra.MaximumNArgs(1), ValidArgsFunction: configCompletions,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			repo, err := scope(cmd)
+			repository, err := scope(cmd)
 			if err != nil {
 				return err
 			}
@@ -137,10 +137,10 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := config.Update(path, func(document *config.Document) error { return document.Reset(repo, key) }); err != nil {
+			if err := config.Update(path, func(document *config.Document) error { return document.Reset(repository, key) }); err != nil {
 				return err
 			}
-			return printLine(cmd.OutOrStdout(), "Removed saved overrides ("+scopeName(repo)+"); inherited values now apply")
+			return printLine(cmd.OutOrStdout(), "Removed saved overrides ("+scopeName(repository)+"); inherited values now apply")
 		},
 	}
 	reset.Flags().BoolVar(&yes, "yes", false, "confirm resetting all preferences in the selected scope")
@@ -176,11 +176,11 @@ func loadPreferences(opts *commandOptions) (config.Document, string, error) {
 	return document, path, err
 }
 
-func scopeName(repo string) string {
-	if repo == "" {
+func scopeName(repository repo.Repository) string {
+	if repository.IsZero() {
 		return "global"
 	}
-	return repo
+	return repository.String()
 }
 
 func configCompletions(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {

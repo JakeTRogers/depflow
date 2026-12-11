@@ -7,9 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/viper"
 	"go.yaml.in/yaml/v3"
@@ -58,23 +57,6 @@ func ValidateMethod(value string) error {
 	}
 }
 
-var repoPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*/[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$`)
-
-// CanonicalRepo normalizes a repository to a case-insensitive HOST/OWNER/REPO key.
-func CanonicalRepo(repo string) (string, error) {
-	if strings.Count(repo, "/") == 1 {
-		repo = "github.com/" + repo
-	}
-	if !repoPattern.MatchString(repo) {
-		return "", fmt.Errorf("invalid repository %q (want [HOST/]OWNER/REPO)", repo)
-	}
-	parts := strings.Split(repo, "/")
-	if parts[2] == "." || parts[2] == ".." {
-		return "", fmt.Errorf("invalid repository %q", repo)
-	}
-	return strings.ToLower(repo), nil
-}
-
 // Parse decodes only supported settings, keeping hostnames as literal map keys.
 func Parse(data []byte) (Document, error) {
 	reader := viper.NewWithOptions(viper.KeyDelimiter("::"))
@@ -121,22 +103,23 @@ func (document Document) Validate() error {
 			return fmt.Errorf("global preference: %w", err)
 		}
 	}
-	for repo, settings := range document.Repositories {
-		canonical, err := CanonicalRepo(repo)
-		if err != nil || canonical != repo {
-			return fmt.Errorf("repository key %q must be a lowercase HOST/OWNER/REPO", repo)
+	for key, settings := range document.Repositories {
+		repository, err := repo.Parse(key, "")
+		if err != nil || repository.String() != key {
+			return fmt.Errorf("repository key %q must be a lowercase HOST/OWNER/REPO", key)
 		}
 		if settings.MergeMethod != nil {
 			if err := ValidateMethod(*settings.MergeMethod); err != nil {
-				return fmt.Errorf("repository %s: %w", repo, err)
+				return fmt.Errorf("repository %s: %w", key, err)
 			}
 		}
 	}
 	return nil
 }
 
-// Resolve applies environment and run overrides without changing saved settings.
-func (document Document) Resolve(repo, override string, overrideSet bool) (Value, error) {
+// Resolve applies environment and run overrides without changing saved settings. The zero
+// Repository, for a run whose repository is unknown, skips repository preferences.
+func (document Document) Resolve(repository repo.Repository, override string, overrideSet bool) (Value, error) {
 	values := viper.New()
 	values.SetDefault(MergeMethod, "merge")
 	source := "built-in default"
@@ -144,9 +127,9 @@ func (document Document) Resolve(repo, override string, overrideSet bool) (Value
 		values.SetDefault(MergeMethod, *document.MergeMethod)
 		source = "global preference"
 	}
-	if settings, ok := document.Repositories[repo]; ok && settings.MergeMethod != nil {
+	if settings, ok := document.Repositories[repository.String()]; ok && settings.MergeMethod != nil {
 		values.SetDefault(MergeMethod, *settings.MergeMethod)
-		source = "repository preference (" + repo + ")"
+		source = "repository preference (" + repository.String() + ")"
 	}
 	if err := values.BindEnv(MergeMethod, "DEPFLOW_MERGE_METHOD"); err != nil {
 		return Value{}, fmt.Errorf("binding merge method environment: %w", err)
@@ -166,38 +149,35 @@ func (document Document) Resolve(repo, override string, overrideSet bool) (Value
 	return Value{Value: value, Source: source}, nil
 }
 
-// Set changes a saved preference; an empty repo selects global settings.
-func (document *Document) Set(repo, key, value string) error {
+// Set changes a saved preference; the zero Repository selects global settings.
+func (document *Document) Set(repository repo.Repository, key, value string) error {
 	if key != MergeMethod {
 		return fmt.Errorf("unknown config key %q", key)
 	}
 	if err := ValidateMethod(value); err != nil {
 		return err
 	}
-	if repo == "" {
+	if repository.IsZero() {
 		document.MergeMethod = &value
 		return nil
-	}
-	canonical, err := CanonicalRepo(repo)
-	if err != nil {
-		return err
 	}
 	if document.Repositories == nil {
 		document.Repositories = make(map[string]Settings)
 	}
-	document.Repositories[canonical] = Settings{MergeMethod: &value}
+	document.Repositories[repository.String()] = Settings{MergeMethod: &value}
 	return nil
 }
 
-// Reset removes saved overrides from one scope, restoring inheritance.
-func (document *Document) Reset(repo, key string) error {
+// Reset removes saved overrides from one scope, restoring inheritance; the zero Repository
+// selects global settings.
+func (document *Document) Reset(repository repo.Repository, key string) error {
 	if key != "" && key != MergeMethod {
 		return fmt.Errorf("unknown config key %q", key)
 	}
-	if repo == "" {
+	if repository.IsZero() {
 		document.MergeMethod = nil
 	} else {
-		delete(document.Repositories, repo)
+		delete(document.Repositories, repository.String())
 	}
 	return nil
 }

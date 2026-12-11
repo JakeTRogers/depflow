@@ -58,7 +58,7 @@ func TestFilterChangeKindAllowList(t *testing.T) {
 	}
 }
 
-func TestFilterDraftsExcludedOnlyWhenApplied(t *testing.T) {
+func TestFilterExcludesDraftsOnlyWhenAsked(t *testing.T) {
 	t.Parallel()
 
 	prs := []PR{
@@ -66,22 +66,17 @@ func TestFilterDraftsExcludedOnlyWhenApplied(t *testing.T) {
 		newFilterPR(2, "draft", true, nil, Classification{}),
 	}
 
-	included, excluded := Filter(prs, FilterOptions{ApplyDraftFilter: true})
+	included, excluded := Filter(prs, FilterOptions{ExcludeDrafts: true})
 	if got := includedNumbers(included); !reflect.DeepEqual(got, []int{1}) {
 		t.Fatalf("included = %#v, want [1]", got)
 	}
-	if got := excludedNumbers(excluded); !reflect.DeepEqual(got, []int{2}) {
-		t.Fatalf("excluded = %#v, want [2]", got)
+	if !reflect.DeepEqual(excluded, []ExcludedPR{{PR: prs[1], Reason: "draft PR (use --include-drafts to include)"}}) {
+		t.Fatalf("excluded = %#v, want the draft with its reason", excluded)
 	}
 
-	includedDraftsOn, _ := Filter(prs, FilterOptions{ApplyDraftFilter: true, IncludeDrafts: true})
-	if got := includedNumbers(includedDraftsOn); !reflect.DeepEqual(got, []int{1, 2}) {
-		t.Fatalf("included with IncludeDrafts = %#v, want [1 2]", got)
-	}
-
-	includedNoFilter, _ := Filter(prs, FilterOptions{})
-	if got := includedNumbers(includedNoFilter); !reflect.DeepEqual(got, []int{1, 2}) {
-		t.Fatalf("included with ApplyDraftFilter=false = %#v, want [1 2]", got)
+	includedDrafts, _ := Filter(prs, FilterOptions{})
+	if got := includedNumbers(includedDrafts); !reflect.DeepEqual(got, []int{1, 2}) {
+		t.Fatalf("included without ExcludeDrafts = %#v, want [1 2]", got)
 	}
 }
 
@@ -219,6 +214,83 @@ func TestFilterSkipGrouped(t *testing.T) {
 	}
 	if got := excludedNumbers(excluded); !reflect.DeepEqual(got, []int{2}) {
 		t.Fatalf("excluded = %#v, want [2]", got)
+	}
+}
+
+func TestFilterDependencyTypeAllowList(t *testing.T) {
+	t.Parallel()
+
+	prs := []PR{
+		newFilterPR(1, "development", false, nil, Classification{DependencyType: DependencyDevelopment}),
+		newFilterPR(2, "production", false, nil, Classification{DependencyType: DependencyProduction}),
+		newFilterPR(3, "indirect", false, nil, Classification{DependencyType: DependencyIndirect}),
+		newFilterPR(4, "unknown", false, nil, Classification{DependencyType: DependencyUnknown}),
+		{Number: 5, Classification: normalizeWithCommit(t, "build(deps-dev): bump the ci group across 1 directory with 2 updates", "dependabot/uv/ci-a3a23d4dd4", groupedDevelopmentCommitMessage)},
+		{Number: 6, Classification: normalizeWithCommit(t, "build(deps): bump the packages group with 2 updates", "dependabot/uv/packages-a599cde353", groupedMixedCommitMessage)},
+	}
+
+	tests := []struct {
+		name         string
+		types        []DependencyType
+		wantIncluded []int
+		wantReasons  map[int]string
+	}{
+		{
+			name:         "no restriction when empty",
+			wantIncluded: []int{1, 2, 3, 4, 5, 6},
+			wantReasons:  map[int]string{},
+		},
+		{
+			name:         "development only, grouped only when every dependency is development",
+			types:        []DependencyType{DependencyDevelopment},
+			wantIncluded: []int{1, 5},
+			wantReasons: map[int]string{
+				2: `dependency type "production" not in --dependency-type allow-list`,
+				3: `dependency type "indirect" not in --dependency-type allow-list`,
+				4: `dependency type "unknown" not in --dependency-type allow-list`,
+				6: `dependency type "production" not in --dependency-type allow-list`,
+			},
+		},
+		{
+			name:         "several types",
+			types:        []DependencyType{DependencyDevelopment, DependencyIndirect},
+			wantIncluded: []int{1, 3, 5},
+			wantReasons: map[int]string{
+				2: `dependency type "production" not in --dependency-type allow-list`,
+				4: `dependency type "unknown" not in --dependency-type allow-list`,
+				6: `dependency type "production" not in --dependency-type allow-list`,
+			},
+		},
+		{
+			name:         "unknown only when listed",
+			types:        []DependencyType{DependencyUnknown},
+			wantIncluded: []int{4},
+			wantReasons: map[int]string{
+				1: `dependency type "development" not in --dependency-type allow-list`,
+				2: `dependency type "production" not in --dependency-type allow-list`,
+				3: `dependency type "indirect" not in --dependency-type allow-list`,
+				5: `dependency type "development" not in --dependency-type allow-list`,
+				6: `dependency type "production" not in --dependency-type allow-list`,
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			included, excluded := Filter(prs, FilterOptions{DependencyTypes: test.types})
+			if got := includedNumbers(included); !reflect.DeepEqual(got, test.wantIncluded) {
+				t.Fatalf("included = %v, want %v", got, test.wantIncluded)
+			}
+			reasons := make(map[int]string, len(excluded))
+			for _, ex := range excluded {
+				reasons[ex.PR.Number] = ex.Reason
+			}
+			if !reflect.DeepEqual(reasons, test.wantReasons) {
+				t.Fatalf("exclusion reasons = %v, want %v", reasons, test.wantReasons)
+			}
+		})
 	}
 }
 

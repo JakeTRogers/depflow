@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestCompareBranches(t *testing.T) {
@@ -18,7 +20,7 @@ func TestCompareBranches(t *testing.T) {
 	executor := &stubExecutor{output: data}
 	client := newClient(executor)
 
-	got, err := client.CompareBranches(context.Background(), "owner/repo", "main", "feature")
+	got, err := client.CompareBranches(context.Background(), ownerRepo, "main", "feature")
 	if err != nil {
 		t.Fatalf("CompareBranches() error = %v", err)
 	}
@@ -37,7 +39,10 @@ func TestCompareBranches(t *testing.T) {
 	if !strings.Contains(args[1], "compare/main...feature") {
 		t.Errorf("args[1] = %q, want to contain compare path", args[1])
 	}
-	if args[2] != "--jq" || args[3] != "{behind_by: .behind_by}" {
+	if args[2] != "--hostname" || args[3] != "github.com" {
+		t.Errorf("args = %#v, want the repository's host", args)
+	}
+	if args[4] != "--jq" || args[5] != "{behind_by: .behind_by}" {
 		t.Errorf("args = %#v, want jq projection for behind_by only", args)
 	}
 }
@@ -51,7 +56,7 @@ func TestCompareBranchesEscapesRefs(t *testing.T) {
 	executor := &stubExecutor{output: data}
 	client := newClient(executor)
 
-	_, err := client.CompareBranches(context.Background(), "owner/repo", "main", "dependabot/npm_and_yarn/lodash-4.17.21")
+	_, err := client.CompareBranches(context.Background(), ownerRepo, "main", "dependabot/npm_and_yarn/lodash-4.17.21")
 	if err != nil {
 		t.Fatalf("CompareBranches() error = %v", err)
 	}
@@ -73,16 +78,16 @@ func TestCompareBranchesEnterpriseRepoUsesHostname(t *testing.T) {
 	executor := &stubExecutor{output: []byte(`{"behind_by":0}`)}
 	client := newClient(executor)
 
-	_, err := client.CompareBranches(context.Background(), "github.example.com/owner/repo", "main", "feature")
+	_, err := client.CompareBranches(context.Background(), repo.MustParse("github.example.com/owner/repo", ""), "main", "feature")
 	if err != nil {
 		t.Fatalf("CompareBranches() error = %v", err)
 	}
 
 	wantArgs := []string{
 		"api",
+		"repos/owner/repo/compare/main...feature",
 		"--hostname",
 		"github.example.com",
-		"repos/owner/repo/compare/main...feature",
 		"--jq",
 		"{behind_by: .behind_by}",
 	}
@@ -99,11 +104,21 @@ func TestCompareBranchesError(t *testing.T) {
 
 	client := newClient(&stubExecutor{err: errors.New("boom")})
 
-	_, err := client.CompareBranches(context.Background(), "owner/repo", "main", "feature")
+	_, err := client.CompareBranches(context.Background(), ownerRepo, "main", "feature")
 	if err == nil {
 		t.Fatal("CompareBranches() error = nil, want non-nil")
 	}
 	if !strings.Contains(err.Error(), "comparing branches") {
 		t.Errorf("error %q does not contain expected context", err)
+	}
+}
+
+func TestCompareBranchesNeedsARepository(t *testing.T) {
+	t.Parallel()
+
+	executor := &stubExecutor{}
+	_, err := newClient(executor).CompareBranches(context.Background(), repo.Repository{}, "main", "feature")
+	if err == nil || !strings.Contains(err.Error(), "comparing branches main...feature: no repository given") || len(executor.calls) != 0 {
+		t.Fatalf("error = %v, calls = %v; want no repository error without calling gh", err, executor.calls)
 	}
 }

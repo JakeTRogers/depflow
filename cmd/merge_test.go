@@ -4,6 +4,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/githubtest"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestExecuteMergePreferences(t *testing.T) {
@@ -35,11 +38,11 @@ func TestExecuteMergePreferences(t *testing.T) {
 			}
 			path := filepath.Join(t.TempDir(), "config.yaml")
 			if err := config.Update(path, func(document *config.Document) error {
-				if err := document.Set("", config.MergeMethod, "squash"); err != nil {
+				if err := document.Set(repo.Repository{}, config.MergeMethod, "squash"); err != nil {
 					return err
 				}
 				if test.repoPreference {
-					return document.Set("git.example.com/acme/tool", config.MergeMethod, "rebase")
+					return document.Set(repo.MustParse("git.example.com/acme/tool", ""), config.MergeMethod, "rebase")
 				}
 				return nil
 			}); err != nil {
@@ -47,8 +50,8 @@ func TestExecuteMergePreferences(t *testing.T) {
 			}
 			for _, mode := range []string{"normal", "plan", "edit"} {
 				t.Run(mode, func(t *testing.T) {
-					operator := &fakeExecuteOperator{}
 					lister := &fakeLister{pullRequests: []githubcli.PullRequest{dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false)}}
+					operator := fakeGitHub(lister)
 					args := []string{"--config", path, "--repo", "git.example.com/acme/tool", "execute"}
 					if test.override != "" {
 						args = append(args, "--merge-method", test.override)
@@ -63,8 +66,9 @@ func TestExecuteMergePreferences(t *testing.T) {
 					if run.err != nil {
 						t.Fatal(run.err)
 					}
-					if !reflect.DeepEqual(operator.mergedMethods, []string{test.want}) || !strings.Contains(run.stderr, test.source) {
-						t.Fatalf("methods=%v, stderr=%s", operator.mergedMethods, run.stderr)
+					merges := operator.Calls(githubtest.OpMerge)
+					if len(merges) != 1 || merges[0].Method != test.want || !strings.Contains(run.stderr, test.source) {
+						t.Fatalf("merges=%+v, stderr=%s", merges, run.stderr)
 					}
 				})
 			}
@@ -75,7 +79,9 @@ func TestExecuteMergePreferences(t *testing.T) {
 func TestMergePreflightFailures(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := config.Update(path, func(document *config.Document) error { return document.Set("", config.MergeMethod, "merge") }); err != nil {
+	if err := config.Update(path, func(document *config.Document) error {
+		return document.Set(repo.Repository{}, config.MergeMethod, "merge")
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
@@ -85,8 +91,8 @@ func TestMergePreflightFailures(t *testing.T) {
 		want                     string
 		dryOK                    bool
 	}{
-		{"disabled", &githubcli.MergeCapabilities{Repo: "github.com/owner/repo", Methods: []string{"squash"}}, nil, nil, "--merge-method squash", false},
-		{"none", &githubcli.MergeCapabilities{Repo: "github.com/owner/repo"}, nil, nil, "methods: none", false},
+		{"disabled", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []string{"squash"}}, nil, nil, "--merge-method squash", false},
+		{"none", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost)}, nil, nil, "methods: none", false},
 		{"lookup", nil, errors.New("offline"), nil, "offline", true},
 		{"queue", nil, nil, githubcli.ErrMergeQueueUnsupported, "queue-managed", false},
 		{"policy lookup", nil, nil, errors.New("permission denied"), "permission denied", true},
@@ -94,7 +100,12 @@ func TestMergePreflightFailures(t *testing.T) {
 	} {
 		for _, dry := range []bool{false, true} {
 			for _, mode := range []string{"normal", "plan", "edit"} {
-				operator := &fakeExecuteOperator{capabilities: test.caps, capabilityErr: test.capabilityErr, policyErr: test.policyErr}
+				operator := githubtest.New()
+				if test.caps != nil {
+					operator.SetCapabilities(*test.caps)
+				}
+				operator.Fail(githubtest.OpReadCapabilities, 0, test.capabilityErr)
+				operator.Fail(githubtest.OpCheckMergeAllowed, 0, test.policyErr)
 				lister := &fakeLister{pullRequests: []githubcli.PullRequest{dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false)}}
 				args := []string{"--config", path, "--repo", "owner/repo", "execute"}
 				if dry {
@@ -123,26 +134,17 @@ func TestMergePreflightFailures(t *testing.T) {
 	}
 }
 
-type preflightOperator struct {
-	fakeExecuteOperator
-	policyErrors map[int]error
-	checkedPRs   []int
-}
-
-func (operator *preflightOperator) CheckMergeAllowed(_ context.Context, _ string, number int, _ string) error {
-	operator.checkedPRs = append(operator.checkedPRs, number)
-	return operator.policyErrors[number]
-}
-
 func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := config.Update(path, func(document *config.Document) error { return document.Set("", config.MergeMethod, "merge") }); err != nil {
+	if err := config.Update(path, func(document *config.Document) error {
+		return document.Set(repo.Repository{}, config.MergeMethod, "merge")
+	}); err != nil {
 		t.Fatal(err)
 	}
 	conflict := &githubcli.MethodNotAllowedError{
 		Method:       "merge",
-		Capabilities: githubcli.MergeCapabilities{Repo: "github.com/owner/repo", Methods: []string{"squash"}},
+		Capabilities: githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []string{"squash"}},
 	}
 	for _, test := range []struct {
 		name               string
@@ -158,10 +160,9 @@ func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 		for _, mode := range []string{"normal", "plan", "edit"} {
 			t.Run(test.name+"/"+mode, func(t *testing.T) {
 				t.Parallel()
-				operator := &preflightOperator{policyErrors: map[int]error{
-					42: errors.New("first lookup failed"),
-					43: test.policyErr,
-				}}
+				operator := githubtest.New()
+				operator.Fail(githubtest.OpCheckMergeAllowed, 42, errors.New("first lookup failed"))
+				operator.Fail(githubtest.OpCheckMergeAllowed, 43, test.policyErr)
 				lister := &fakeLister{pullRequests: []githubcli.PullRequest{
 					dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false),
 					dependabotPullRequest(43, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false),
@@ -174,8 +175,8 @@ func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 					args = append(args, "--edit")
 				}
 				run := runWithDeps(t, commandDeps{lister: lister, operator: operator, editor: &fakeEditor{}}, "", args...)
-				if !reflect.DeepEqual(operator.checkedPRs, []int{42, 43}) {
-					t.Fatalf("checked PRs = %v, want [42 43]", operator.checkedPRs)
+				if checked := fmt.Sprint(operator.Calls(githubtest.OpCheckMergeAllowed)); checked != "[check-merge-allowed #42 check-merge-allowed #43]" {
+					t.Fatalf("policy checks = %s, want #42 then #43", checked)
 				}
 				if !errors.Is(run.err, test.wantErr) {
 					t.Fatalf("error = %v, want %v", run.err, test.wantErr)
@@ -186,25 +187,10 @@ func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 				if !strings.Contains(run.stderr, "first lookup failed") {
 					t.Fatalf("stderr = %s, want first lookup warning", run.stderr)
 				}
-				assertOperatorUnused(t, &operator.fakeExecuteOperator)
+				assertOperatorUnused(t, operator)
 			})
 		}
 	}
-}
-
-type completionOperator struct {
-	fakeExecuteOperator
-	wait bool
-	repo string
-}
-
-func (operator *completionOperator) ReadMergeCapabilities(ctx context.Context, repo string) (githubcli.MergeCapabilities, error) {
-	operator.repo = repo
-	if operator.wait {
-		<-ctx.Done()
-		return githubcli.MergeCapabilities{}, ctx.Err()
-	}
-	return operator.fakeExecuteOperator.ReadMergeCapabilities(ctx, repo)
 }
 
 func TestMergeCompletion(t *testing.T) {
@@ -222,13 +208,17 @@ func TestMergeCompletion(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			operator := &completionOperator{capabilities: &githubcli.MergeCapabilities{Methods: test.methods}, wait: test.wait}
+			operator := githubtest.New()
+			operator.SetCapabilities(githubcli.MergeCapabilities{Methods: test.methods})
 			if test.fail {
-				operator.capabilityErr = errors.New("offline")
+				operator.Fail(githubtest.OpReadCapabilities, 0, errors.New("offline"))
+			}
+			if test.wait {
+				operator.Hang(githubtest.OpReadCapabilities)
 			}
 			run := runWithDeps(t, commandDeps{operator: operator}, "", "__complete", "execute", "--repo", "git.example.com/acme/tool", "--merge-method", "")
-			if run.err != nil || operator.repo != "git.example.com/acme/tool" {
-				t.Fatalf("%+v repo=%s", run, operator.repo)
+			if repos := callRepos(operator, githubtest.OpReadCapabilities); run.err != nil || len(repos) != 1 || repos[0] != "git.example.com/acme/tool" {
+				t.Fatalf("%+v repos=%v", run, repos)
 			}
 			var names []string
 			for line := range strings.SplitSeq(run.stdout, "\n") {

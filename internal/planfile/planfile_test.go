@@ -160,6 +160,40 @@ func TestParseAcceptsVerbAliasesAndBareNumbers(t *testing.T) {
 	}
 }
 
+func TestParseReadsTheRecordedBucket(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		line string
+		want planner.Bucket
+	}{
+		{name: "planner bucket", line: "pick #1 [developer-tooling] ruff", want: planner.BucketDevTooling},
+		{name: "mixed case", line: "pick #1 [Patch] lodash", want: planner.BucketPatch},
+		{name: "upper case", line: "pick #1 [MAJOR] react", want: planner.BucketMajor},
+		{name: "the unknown bucket", line: "pick #1 [unknown] foo", want: planner.BucketUnknown},
+		{name: "unrecognised name keeps parsing", line: "pick #1 [infra-sensitive] aws-sdk", want: planner.Bucket("infra-sensitive")},
+		{name: "unrecognised name in mixed case", line: "pick #1 [Infra-Sensitive] aws-sdk", want: planner.Bucket("infra-sensitive")},
+		{name: "no bucket", line: "pick #1 lodash"},
+		{name: "empty brackets", line: "pick #1 []"},
+		{name: "bracketed text after the title", line: "pick #1 lodash [patch]"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			file, err := Parse(strings.NewReader("repo owner/repo\n" + test.line + "\n"))
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			if got := file.Entries[0].Bucket; got != test.want {
+				t.Fatalf("Bucket = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	t.Parallel()
 

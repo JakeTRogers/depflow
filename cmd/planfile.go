@@ -5,13 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/planfile"
-	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/internal/selection"
 	"github.com/spf13/cobra"
 )
 
@@ -30,6 +29,7 @@ var planFileConflictingFlags = []string{
 	"exclude-dependency",
 	"require-label",
 	"exclude-label",
+	"dependency-type",
 	"skip-grouped",
 	"security-only",
 	"change-kind",
@@ -45,166 +45,19 @@ func rejectFilterFlagsWithPlanFile(cmd *cobra.Command) error {
 	return nil
 }
 
-type planFileContents struct {
-	picks []planner.PlannedPR
-	skips []planfile.Skipped
-}
-
-func (c planFileContents) empty() bool {
-	return len(c.picks) == 0 && len(c.skips) == 0
-}
-
-// buildPlanFileContents plans prs with the user's filters. PRs cut by --limit, or held back only
-// by the default change-kind or draft filters, become skip lines so an explicit edit can include
-// them; PRs excluded by filters the user typed are left out of the file entirely.
-func buildPlanFileContents(cmd *cobra.Command, prs []dependabot.PR, opts *commandOptions, changeKinds []dependabot.ChangeKind, includeDrafts bool) planFileContents {
-	filterOpts := buildFilterOptions(opts, changeKinds, includeDrafts, true)
-	included, excluded := dependabot.Filter(prs, filterOpts)
-	planned, overLimit := limitPlan(planner.Build(included), opts)
-
-	candidateOpts := filterOpts
-	if !cmd.Flags().Changed("change-kind") {
-		candidateOpts.ChangeKinds = nil
-	}
-	if !cmd.Flags().Changed("include-drafts") {
-		candidateOpts.IncludeDrafts = true
-	}
-	candidates, _ := dependabot.Filter(prs, candidateOpts)
-
-	reasons := make(map[int]string, len(excluded))
-	for _, ex := range excluded {
-		reasons[ex.PR.Number] = ex.Reason
-	}
-
-	var skipPRs []dependabot.PR
-	for _, pr := range candidates {
-		if _, ok := reasons[pr.Number]; ok {
-			skipPRs = append(skipPRs, pr)
-		}
-	}
-
-	skipPlan := planner.Build(skipPRs)
-	skips := make([]planfile.Skipped, 0, len(overLimit)+len(skipPlan.Items))
-	for _, item := range overLimit {
-		skips = append(skips, planfile.Skipped{Item: item, Reason: limitReason(opts)})
-	}
-	for _, item := range skipPlan.Items {
-		skips = append(skips, planfile.Skipped{Item: item, Reason: reasons[item.PR.Number]})
-	}
-
-	return planFileContents{picks: planned.Items, skips: skips}
-}
-
-type bucketDrift struct {
-	number int
-	was    string
-	now    planner.Bucket
-}
-
-type planFileResolution struct {
-	plan    planner.Plan
-	picked  int
-	dropped []int
-	drifted []bucketDrift
-	// blocked lists picks that became major updates after the plan was written. They are not
-	// processed unless the file records them as [major], so a new major bump is never merged on
-	// the strength of an approval given to a smaller one.
-	blocked  []bucketDrift
-	unlisted int
-}
-
-// resolvePlanFile turns the pick lines of file into an ordered plan. Only open Dependabot PRs
-// from prs can be picked, so a stale or hand-edited file can never cause an unexpected merge.
-func resolvePlanFile(file planfile.File, repo string, prs []dependabot.PR) (planFileResolution, error) {
-	if !sameRepo(file.Repo, repo) {
-		return planFileResolution{}, fmt.Errorf("plan file is for %s but the target repository is %s; rerun with --repo %s or regenerate the plan", file.Repo, repo, file.Repo)
-	}
-
-	byNumber := make(map[int]dependabot.PR, len(prs))
-	for _, pr := range prs {
-		byNumber[pr.Number] = pr
-	}
-
-	picks := file.Picks()
-	res := planFileResolution{picked: len(picks)}
-	selected := make([]dependabot.PR, 0, len(picks))
-	order := make([]int, 0, len(picks))
-	recordedBuckets := make(map[int]string, len(picks))
-	for _, entry := range picks {
-		pr, ok := byNumber[entry.Number]
-		if !ok {
-			res.dropped = append(res.dropped, entry.Number)
-			continue
-		}
-		selected = append(selected, pr)
-		order = append(order, entry.Number)
-		recordedBuckets[entry.Number] = entry.Bucket
-	}
-
-	ordered := planner.BuildOrdered(selected, order)
-	for _, item := range ordered.Items {
-		was := recordedBuckets[item.PR.Number]
-		if was == "" || strings.EqualFold(was, string(item.Bucket)) {
-			res.plan.Items = append(res.plan.Items, item)
-			continue
-		}
-		drift := bucketDrift{number: item.PR.Number, was: was, now: item.Bucket}
-		if item.Bucket == planner.BucketMajor {
-			res.blocked = append(res.blocked, drift)
-			continue
-		}
-		res.drifted = append(res.drifted, drift)
-		res.plan.Items = append(res.plan.Items, item)
-	}
-
-	listed := make(map[int]bool, len(file.Entries))
-	for _, entry := range file.Entries {
-		listed[entry.Number] = true
-	}
-	for _, pr := range prs {
-		if !listed[pr.Number] {
-			res.unlisted++
-		}
-	}
-
-	return res, nil
-}
-
-// sameRepo compares [HOST/]OWNER/REPO values case-insensitively. Hosts are compared only when
-// both values include one.
-func sameRepo(left, right string) bool {
-	leftParts := repoParts(left)
-	rightParts := repoParts(right)
-	if len(leftParts) < 2 || len(rightParts) < 2 {
-		return false
-	}
-	if len(leftParts) > 2 && len(rightParts) > 2 {
-		return slices.Equal(leftParts, rightParts)
-	}
-	return slices.Equal(leftParts[len(leftParts)-2:], rightParts[len(rightParts)-2:])
-}
-
-func repoParts(repo string) []string {
-	repo = strings.Trim(strings.ToLower(strings.TrimSpace(repo)), "/")
-	if repo == "" {
-		return nil
-	}
-	return strings.Split(repo, "/")
-}
-
-func writePlanFileNotices(w io.Writer, res planFileResolution, reportUnlisted bool) error {
+func writePlanFileNotices(w io.Writer, res planfile.Resolution, reportUnlisted bool) error {
 	var builder strings.Builder
-	if len(res.dropped) > 0 {
-		fmt.Fprintf(&builder, "Not processed (not an open Dependabot PR): %s\n", formatPRNumbers(res.dropped))
+	if len(res.NotProcessed) > 0 {
+		fmt.Fprintf(&builder, "Not processed (not an open Dependabot PR): %s\n", formatPRNumbers(res.NotProcessed))
 	}
-	for _, drift := range res.blocked {
-		fmt.Fprintf(&builder, "Not processed: #%d is now [major], was [%s] when planned; change its bucket to [major] in the plan file to include it\n", drift.number, sanitize(drift.was))
+	for _, drift := range res.Blocked {
+		fmt.Fprintf(&builder, "Not processed: #%d is now [major], was [%s] when planned; change its bucket to [major] in the plan file to include it\n", drift.Number, sanitize(string(drift.Was)))
 	}
-	for _, drift := range res.drifted {
-		fmt.Fprintf(&builder, "Warning: #%d is now [%s], was [%s] when planned\n", drift.number, drift.now, sanitize(drift.was))
+	for _, drift := range res.Drifted {
+		fmt.Fprintf(&builder, "Warning: #%d is now [%s], was [%s] when planned\n", drift.Number, drift.Now, sanitize(string(drift.Was)))
 	}
-	if reportUnlisted && res.unlisted > 0 {
-		fmt.Fprintf(&builder, "Left alone: %d open Dependabot PR(s) not listed in the plan file\n", res.unlisted)
+	if reportUnlisted && res.Unlisted > 0 {
+		fmt.Fprintf(&builder, "Left alone: %d open Dependabot PR(s) not listed in the plan file\n", res.Unlisted)
 	}
 	if builder.Len() == 0 {
 		return nil
@@ -226,25 +79,25 @@ func formatPRNumbers(numbers []int) string {
 }
 
 // planFromFile reads a saved plan from path ("-" for stdin) and resolves it against the
-// currently open Dependabot PRs.
-func planFromFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, path string) (planFileResolution, string, error) {
+// currently open Dependabot PRs of target, or of the repository gh infers when target is zero.
+func planFromFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, path string) (planfile.Resolution, repo.Repository, error) {
 	file, err := readPlanFile(cmd, path)
 	if err != nil {
-		return planFileResolution{}, "", err
+		return planfile.Resolution{}, repo.Repository{}, err
 	}
 
-	repo, err := resolveRepo(cmd.Context(), deps, opts.repo)
+	repository, err := resolveRepository(cmd.Context(), deps, target)
 	if err != nil {
-		return planFileResolution{}, "", err
+		return planfile.Resolution{}, repo.Repository{}, err
 	}
 
-	prs, err := discoverDependabotPRs(cmd.Context(), deps, opts)
+	prs, _, err := discover(cmd.Context(), deps, opts, repository)
 	if err != nil {
-		return planFileResolution{}, "", err
+		return planfile.Resolution{}, repo.Repository{}, err
 	}
 
-	res, err := resolvePlanFile(file, repo, prs)
-	return res, repo, err
+	res, err := planfile.Resolve(file, repository, prs)
+	return res, repository, err
 }
 
 func readPlanFile(cmd *cobra.Command, path string) (planfile.File, error) {
@@ -275,37 +128,39 @@ func parsePlanFilePath(path string) (file planfile.File, err error) {
 	return planfile.Parse(reader)
 }
 
-// planFromEditor renders the current plan to a temporary file, lets the user edit it, and
-// resolves the result. ok is false when there was nothing to edit and a message was printed.
-func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, changeKinds []dependabot.ChangeKind, includeDrafts bool) (res planFileResolution, repo string, ok bool, err error) {
-	prs, err := discoverDependabotPRs(cmd.Context(), deps, opts)
+// planFromEditor renders the PRs that criteria selects from target, or from the repository gh
+// infers when target is zero, to a temporary plan file, lets the user edit it, and resolves the
+// result against the repository discovery found the PRs in. ok is false when there was nothing to
+// edit and a message was printed.
+func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, criteria selection.Criteria) (res planfile.Resolution, repository repo.Repository, ok bool, err error) {
+	prs, discovered, err := discover(cmd.Context(), deps, opts, target)
 	if err != nil {
-		return planFileResolution{}, "", false, err
+		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
 	if err := warnUnmatchedEcosystems(cmd.ErrOrStderr(), prs, opts); err != nil {
-		return planFileResolution{}, "", false, err
+		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
 	if len(prs) == 0 {
-		return planFileResolution{}, "", false, printLine(cmd.OutOrStdout(), noOpenDependabotPRsMessage)
+		return planfile.Resolution{}, repo.Repository{}, false, printLine(cmd.OutOrStdout(), noOpenDependabotPRsMessage)
 	}
 
-	contents := buildPlanFileContents(cmd, prs, opts, changeKinds, includeDrafts)
-	if contents.empty() {
-		return planFileResolution{}, "", false, printLine(cmd.OutOrStdout(), noEligiblePRsMessage)
+	selected := selection.Select(prs, criteria)
+	if selected.Empty() {
+		return planfile.Resolution{}, repo.Repository{}, false, printLine(cmd.OutOrStdout(), noEligiblePRsMessage)
 	}
 
 	if deps.editor == nil {
-		return planFileResolution{}, "", false, errors.New("editing plan: no editor configured")
+		return planfile.Resolution{}, repo.Repository{}, false, errors.New("editing plan: no editor configured")
 	}
 
-	repo, err = resolveRepo(cmd.Context(), deps, opts.repo)
+	repository, err = resolveRepository(cmd.Context(), deps, discovered)
 	if err != nil {
-		return planFileResolution{}, "", false, err
+		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
 
-	path, err := writeTempPlanFile(repo, contents)
+	path, err := writeTempPlanFile(repository, selected)
 	if err != nil {
-		return planFileResolution{}, "", false, err
+		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
 	keep := false
 	defer func() {
@@ -315,28 +170,34 @@ func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, 
 	}()
 
 	if err := deps.editor.Edit(cmd.Context(), path); err != nil {
-		return planFileResolution{}, "", false, fmt.Errorf("editing plan: %w", err)
+		return planfile.Resolution{}, repo.Repository{}, false, fmt.Errorf("editing plan: %w", err)
 	}
 
 	file, err := parsePlanFilePath(path)
 	if err == nil {
-		res, err = resolvePlanFile(file, repo, prs)
+		res, err = planfile.Resolve(file, repository, prs)
 	}
 	if err != nil {
 		keep = true
-		return planFileResolution{}, "", false, fmt.Errorf("edited plan: %w (kept at %s; fix it and rerun with --plan %s)", err, path, path)
+		return planfile.Resolution{}, repo.Repository{}, false, fmt.Errorf("edited plan: %w (kept at %s; fix it and rerun with --plan %s)", err, path, path)
 	}
 
-	return res, repo, true, nil
+	return res, repository, true, nil
 }
 
-func writeTempPlanFile(repo string, contents planFileContents) (string, error) {
+// writeSelection writes selected to w as a plan file for repository: a pick line for each selected
+// PR, in order, then its skip lines.
+func writeSelection(w io.Writer, repository repo.Repository, selected selection.Result) error {
+	return planfile.Write(w, repository.String(), time.Now(), selected.Plan.Items, selected.Skipped)
+}
+
+func writeTempPlanFile(repository repo.Repository, selected selection.Result) (string, error) {
 	file, err := os.CreateTemp("", "depflow-plan-*.txt")
 	if err != nil {
 		return "", fmt.Errorf("creating plan file: %w", err)
 	}
 
-	writeErr := planfile.Write(file, repo, time.Now(), contents.picks, contents.skips)
+	writeErr := writeSelection(file, repository, selected)
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		_ = os.Remove(file.Name())

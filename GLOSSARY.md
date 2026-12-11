@@ -4,6 +4,12 @@ depflow takes a repository's open Dependabot pull requests, orders them from low
 
 ## Language
 
+### Repositories
+
+**Repository**:
+The GitHub repository a run targets, identified by its host, owner and name.
+_Avoid_: repo, project
+
 ### Pull requests
 
 **Dependabot PR**:
@@ -115,6 +121,10 @@ _Avoid_: force merge, override
 Removed by a filter before entering the plan.
 _Avoid_: skipped, filtered out
 
+**Deferred**:
+Planned, but left for a later run because the run's limit was reached. In a plan file it is written as a Skipped line.
+_Avoid_: over limit, not planned, cut
+
 **Skipped**:
 Marked with a skip line in a plan file, so the run leaves it alone.
 _Avoid_: dropped, excluded
@@ -122,6 +132,14 @@ _Avoid_: dropped, excluded
 **Not processed**:
 Picked in a plan file but rejected when the run starts, because it is no longer an open Dependabot PR or its bucket drifted to major.
 _Avoid_: skipped, rejected
+
+**Closed during run**:
+A planned PR that is no longer open when the run reaches it. The run does not process it, and it is not a failure.
+_Avoid_: skipped, not processed
+
+**Merged, post-merge CI failed**:
+A PR that merged, but whose post-merge CI then failed. It is left out of the resume plan.
+_Avoid_: failed, set aside
 
 **Set aside**:
 Failed during processing in a run that continues past failures.

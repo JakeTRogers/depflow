@@ -144,12 +144,12 @@ func TestResolveRepo(t *testing.T) {
 	executor := &stubExecutor{output: []byte(`{"url":"https://git.example.com/owner/repo"}`)}
 	client := newClient(executor)
 
-	repo, err := client.ResolveRepo(context.Background())
+	got, err := client.ResolveRepo(context.Background())
 	if err != nil {
 		t.Fatalf("ResolveRepo() error = %v", err)
 	}
-	if repo != "git.example.com/owner/repo" {
-		t.Fatalf("repo = %q, want git.example.com/owner/repo", repo)
+	if got.String() != "git.example.com/owner/repo" {
+		t.Fatalf("repo = %q, want git.example.com/owner/repo", got)
 	}
 
 	wantArgs := []string{"repo", "view", "--json", "url"}
@@ -200,7 +200,7 @@ func TestRunJSONErrorNamesCommandWithoutFlags(t *testing.T) {
 	t.Parallel()
 
 	client := newClient(&stubExecutor{err: &commandError{err: errors.New("exit status 1"), output: "GraphQL: boom"}})
-	_, err := client.ListOpenPullRequests(context.Background(), "owner/repo", 100)
+	_, err := client.ListOpenPullRequests(context.Background(), ownerRepo, 100)
 	if err == nil {
 		t.Fatal("ListOpenPullRequests() error = nil, want non-nil")
 	}

@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JakeTRogers/depflow/internal/discovery"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -21,19 +23,16 @@ type fakeLister struct {
 	limit        int
 	limits       []int
 	respectLimit bool
-	// commitMessages answers FirstCommitMessages; commitCalls records the numbers each call asked for.
+	// commitMessages answers FirstCommitMessages.
 	commitMessages map[int]string
-	commitErr      error
-	commitCalls    [][]int
-	commitRepos    []string
 }
 
-func (f *fakeLister) FirstCommitMessages(_ context.Context, repo string, numbers []int) (map[int]string, error) {
-	f.commitCalls = append(f.commitCalls, append([]int(nil), numbers...))
-	f.commitRepos = append(f.commitRepos, repo)
-	if f.commitErr != nil {
-		return nil, f.commitErr
-	}
+// ListOpenDependabotAlerts reports no open alerts. Tests of security updates use githubtest.
+func (f *fakeLister) ListOpenDependabotAlerts(context.Context, repo.Repository) ([]githubcli.DependabotAlert, error) {
+	return nil, nil
+}
+
+func (f *fakeLister) FirstCommitMessages(_ context.Context, _ repo.Repository, numbers []int) (map[int]string, error) {
 	messages := make(map[int]string, len(numbers))
 	for _, number := range numbers {
 		if message, ok := f.commitMessages[number]; ok {
@@ -43,8 +42,8 @@ func (f *fakeLister) FirstCommitMessages(_ context.Context, repo string, numbers
 	return messages, nil
 }
 
-func (f *fakeLister) ListOpenPullRequests(_ context.Context, repo string, limit int) ([]githubcli.PullRequest, error) {
-	f.repo = repo
+func (f *fakeLister) ListOpenPullRequests(_ context.Context, repository repo.Repository, limit int) ([]githubcli.PullRequest, error) {
+	f.repo = repository.String()
 	f.limit = limit
 	f.limits = append(f.limits, limit)
 	if f.err != nil {
@@ -59,7 +58,7 @@ func (f *fakeLister) ListOpenPullRequests(_ context.Context, repo string, limit 
 	return pullRequests, nil
 }
 
-func executeTestCommand(t *testing.T, lister prLister, args ...string) (string, error) {
+func executeTestCommand(t *testing.T, lister discovery.Source, args ...string) (string, error) {
 	t.Helper()
 
 	cmd := newRootCommand(commandDeps{lister: lister})
@@ -117,8 +116,8 @@ func TestScanCommandFiltersDependabotPRs(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
-	if lister.repo != "owner/repo" {
-		t.Fatalf("repo = %q, want owner/repo", lister.repo)
+	if lister.repo != "github.com/owner/repo" {
+		t.Fatalf("repo = %q, want github.com/owner/repo", lister.repo)
 	}
 	if lister.limit < 25 {
 		t.Fatalf("limit = %d, want at least 25", lister.limit)
@@ -713,6 +712,50 @@ func TestRepoHintOmittedForAuthFailures(t *testing.T) {
 			}
 			if got := strings.Contains(run.err.Error(), rerunWithRepoFlagHint); got != test.wantHint {
 				t.Fatalf("error = %q, hint present = %v, want %v", run.err, got, test.wantHint)
+			}
+		})
+	}
+}
+
+// cancellingResolver cancels the run while gh repo view runs. gh, killed by the cancellation,
+// reports only how it exited.
+type cancellingResolver struct {
+	cancel context.CancelFunc
+}
+
+func (r cancellingResolver) ResolveRepo(context.Context) (repo.Repository, error) {
+	r.cancel()
+	return repo.Repository{}, errors.New("resolving repository: signal: killed")
+}
+
+func TestCancelledRepoResolutionOmitsTheRepoHint(t *testing.T) {
+	t.Parallel()
+
+	plan := writeTestPlan(t, "repo github.com/owner/repo", "pick #10")
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "execute --plan", args: []string{"execute", "--plan", plan}},
+		{name: "execute --dry-run", args: []string{"execute", "--dry-run"}},
+		{name: "plan -o", args: []string{"plan", "-o", "-"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cmd := newRootCommand(commandDeps{lister: planFileFixture(), resolver: cancellingResolver{cancel: cancel}})
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(test.args)
+			err := cmd.ExecuteContext(ctx)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("error = %v, want context.Canceled", err)
+			}
+			if strings.Contains(err.Error(), "--repo") {
+				t.Fatalf("error = %q, want no --repo hint for a cancelled run", err)
 			}
 		})
 	}

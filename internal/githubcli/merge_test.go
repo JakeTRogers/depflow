@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestMergePullRequest(t *testing.T) {
@@ -14,7 +16,7 @@ func TestMergePullRequest(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.MergePullRequest(context.Background(), "", 42, false, "merge", "")
+	err := client.MergePullRequest(context.Background(), repo.Repository{}, 42, false, "merge", "")
 	if err != nil {
 		t.Fatalf("MergePullRequest() error = %v", err)
 	}
@@ -40,7 +42,7 @@ func TestMergePullRequestWithRepo(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.MergePullRequest(context.Background(), "owner/repo", 42, false, "merge", "")
+	err := client.MergePullRequest(context.Background(), ownerRepo, 42, false, "merge", "")
 	if err != nil {
 		t.Fatalf("MergePullRequest() error = %v", err)
 	}
@@ -52,7 +54,7 @@ func TestMergePullRequestWithRepo(t *testing.T) {
 		"--merge",
 		"--delete-branch",
 		"--repo",
-		"owner/repo",
+		"github.com/owner/repo",
 	}
 	if len(executor.calls) != 1 {
 		t.Fatalf("len(calls) = %d, want 1", len(executor.calls))
@@ -68,7 +70,7 @@ func TestMergePullRequestWithAdminAndRepo(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.MergePullRequest(context.Background(), "owner/repo", 42, true, "merge", "")
+	err := client.MergePullRequest(context.Background(), ownerRepo, 42, true, "merge", "")
 	if err != nil {
 		t.Fatalf("MergePullRequest() error = %v", err)
 	}
@@ -81,7 +83,7 @@ func TestMergePullRequestWithAdminAndRepo(t *testing.T) {
 		"--delete-branch",
 		"--admin",
 		"--repo",
-		"owner/repo",
+		"github.com/owner/repo",
 	}
 	if len(executor.calls) != 1 {
 		t.Fatalf("len(calls) = %d, want 1", len(executor.calls))
@@ -96,7 +98,7 @@ func TestMergePullRequestWrapsErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{err: errors.New("boom")})
 
-	err := client.MergePullRequest(context.Background(), "", 42, false, "merge", "")
+	err := client.MergePullRequest(context.Background(), repo.Repository{}, 42, false, "merge", "")
 	if err == nil {
 		t.Fatal("MergePullRequest() error = nil, want non-nil")
 	}
@@ -111,7 +113,7 @@ func TestMergePullRequestMatchesHeadCommit(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.MergePullRequest(context.Background(), "owner/repo", 42, false, "squash", "abc123")
+	err := client.MergePullRequest(context.Background(), ownerRepo, 42, false, "squash", "abc123")
 	if err != nil {
 		t.Fatalf("MergePullRequest() error = %v", err)
 	}
@@ -125,7 +127,7 @@ func TestMergePullRequestMatchesHeadCommit(t *testing.T) {
 		"--match-head-commit",
 		"abc123",
 		"--repo",
-		"owner/repo",
+		"github.com/owner/repo",
 	}
 	if len(executor.calls) != 1 {
 		t.Fatalf("len(calls) = %d, want 1", len(executor.calls))

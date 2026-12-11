@@ -12,30 +12,18 @@ import (
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
-
-// sleepFunc is a package-level variable so tests can replace the post-merge delay.
-var sleepFunc = func(ctx context.Context, delay time.Duration) error {
-	timer := time.NewTimer(delay)
-	defer stopTimer(timer)
-
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
-}
 
 // Operator combines all GitHub operations needed by the executor.
 type Operator interface {
-	ViewPullRequest(ctx context.Context, repo string, number int) (githubcli.PRDetail, error)
-	ApprovePullRequest(ctx context.Context, repo string, number int) error
-	MergePullRequest(ctx context.Context, repo string, number int, admin bool, method, headSHA string) error
-	CheckMergeAllowed(ctx context.Context, repo string, number int, method string) error
-	CommentOnPR(ctx context.Context, repo string, number int, body string) error
-	ListWorkflowRuns(ctx context.Context, repo string, branch string) ([]githubcli.WorkflowRun, error)
-	CompareBranches(ctx context.Context, repo string, base string, head string) (githubcli.BranchComparison, error)
+	ViewPullRequest(ctx context.Context, repository repo.Repository, number int) (githubcli.PRDetail, error)
+	ApprovePullRequest(ctx context.Context, repository repo.Repository, number int) error
+	MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method, headSHA string) error
+	CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method string) error
+	CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error
+	ListWorkflowRuns(ctx context.Context, repository repo.Repository, branch string) ([]githubcli.WorkflowRun, error)
+	CompareBranches(ctx context.Context, repository repo.Repository, base string, head string) (githubcli.BranchComparison, error)
 }
 
 // Progress provides status updates for a progress indicator.
@@ -71,62 +59,6 @@ type Config struct {
 	SkipFailed bool
 }
 
-type prStatus string
-
-const (
-	statusMerged  prStatus = "merged"
-	statusSkipped prStatus = "skipped"
-	statusFailed  prStatus = "failed"
-)
-
-// PRResult tracks the outcome for a single PR.
-type PRResult struct {
-	Item     planner.PlannedPR
-	Status   prStatus
-	Error    error
-	Duration time.Duration
-	// Merged is true once the PR was merged, including when post-merge CI then failed and Status
-	// became failed.
-	Merged bool
-}
-
-// Result is the overall execution outcome.
-type Result struct {
-	Processed []PRResult
-}
-
-// Merged returns the successfully merged PRs.
-func (r *Result) Merged() []PRResult {
-	var merged []PRResult
-	for _, pr := range r.Processed {
-		if pr.Status == statusMerged {
-			merged = append(merged, pr)
-		}
-	}
-	return merged
-}
-
-// Failed returns the first failed PR, if any. Without SkipFailed it is the PR that stopped the run.
-func (r *Result) Failed() *PRResult {
-	for _, pr := range r.Processed {
-		if pr.Status == statusFailed {
-			return &pr
-		}
-	}
-	return nil
-}
-
-// FailedPRs returns every failed PR in processing order.
-func (r *Result) FailedPRs() []PRResult {
-	var failed []PRResult
-	for _, pr := range r.Processed {
-		if pr.Status == statusFailed {
-			failed = append(failed, pr)
-		}
-	}
-	return failed
-}
-
 // isPRLocalFailure reports whether err concerns only the PR being processed, so SkipFailed may
 // set it aside. Policy, permission, and API errors, and post-merge CI failures that leave the
 // base branch broken, still stop the run.
@@ -144,8 +76,9 @@ func executionFailure(number int, err error) error {
 }
 
 // Run processes each PR in plan order: update -> wait CI -> merge -> wait post-merge CI.
-// It stops on the first failure and returns all results up to that point.
-func Run(ctx context.Context, op Operator, plan planner.Plan, repo string, cfg Config, log *slog.Logger, progress Progress) (*Result, error) {
+// It stops on the first failure, unless cfg.SkipFailed sets the PR aside, and returns the results
+// up to that point.
+func Run(ctx context.Context, op Operator, plan planner.Plan, repository repo.Repository, cfg Config, log *slog.Logger, progress Progress) (*Result, error) {
 	if cfg.MergeMethod == "" {
 		cfg.MergeMethod = "merge"
 	}
@@ -159,217 +92,29 @@ func Run(ctx context.Context, op Operator, plan planner.Plan, repo string, cfg C
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 
+	r := runner{op: op, repository: repository, cfg: cfg, log: log, progress: progress}
 	result := &Result{}
 	total := len(plan.Items)
-	var itemStart time.Time
-
-	record := func(item planner.PlannedPR, status prStatus, err error, statusText string) {
-		progress.SetStatus(statusText)
-		result.Processed = append(result.Processed, PRResult{
-			Item:     item,
-			Status:   status,
-			Error:    err,
-			Duration: time.Since(itemStart),
-			Merged:   status == statusMerged,
-		})
-		progress.Increment()
-	}
-
-	updateLastDuration := func(item planner.PlannedPR) {
-		if len(result.Processed) == 0 {
-			return
-		}
-		last := &result.Processed[len(result.Processed)-1]
-		if last.Item.PR.Number == item.PR.Number {
-			last.Duration = time.Since(itemStart)
-		}
-	}
-
-	markLastFailed := func(item planner.PlannedPR, err error, statusText string) {
-		progress.SetStatus(statusText)
-		if len(result.Processed) > 0 {
-			last := &result.Processed[len(result.Processed)-1]
-			if last.Item.PR.Number == item.PR.Number {
-				last.Status = statusFailed
-				last.Error = err
-				last.Duration = time.Since(itemStart)
-				return
-			}
-		}
-
-		result.Processed = append(result.Processed, PRResult{
-			Item:     item,
-			Status:   statusFailed,
-			Error:    err,
-			Duration: time.Since(itemStart),
-		})
-		progress.Increment()
-	}
-
-	// setAside reports whether a recorded failure is skipped so the loop can continue.
-	setAside := func(item planner.PlannedPR, err error) bool {
-		if !cfg.SkipFailed || !isPRLocalFailure(err) {
-			return false
-		}
-		log.Warn("setting PR aside after failure", "number", item.PR.Number, "error", err)
-		return true
-	}
-
 	for i, item := range plan.Items {
-		itemStart = time.Now()
+		start := time.Now()
 		log.Info("processing PR", "step", i+1, "total", total, "number", item.PR.Number, "title", item.PR.Title)
 
-		progress.SetStatus(fmt.Sprintf("Inspecting PR #%d", item.PR.Number))
-		detail, err := op.ViewPullRequest(ctx, repo, item.PR.Number)
-		if err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			return result, fmt.Errorf("viewing PR #%d: %w", item.PR.Number, err)
+		o := r.process(ctx, item.PR.Number, i == total-1)
+		progress.SetStatus(o.status)
+		result.Processed = append(result.Processed, PRResult{Item: item, Outcome: o.outcome, Error: o.err, Duration: time.Since(start)})
+		if o.outcome != OutcomeMerged && o.outcome != OutcomeMergedPostMergeCIFailed {
+			// A merged PR was counted when it merged.
+			progress.Increment()
 		}
 
-		if detail.State != "OPEN" {
-			log.Info("PR not open, skipping", "number", item.PR.Number, "state", detail.State)
-			record(item, statusSkipped, nil, fmt.Sprintf("Skipped PR #%d", item.PR.Number))
+		if o.stop == nil {
 			continue
 		}
-		if err := op.CheckMergeAllowed(ctx, repo, item.PR.Number, cfg.MergeMethod); err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			return result, executionFailure(item.PR.Number, err)
+		if cfg.SkipFailed && o.outcome == OutcomeFailed && isPRLocalFailure(o.err) {
+			log.Warn("setting PR aside after failure", "number", item.PR.Number, "error", o.err)
+			continue
 		}
-
-		progress.SetStatus(fmt.Sprintf("Checking branch state for PR #%d", item.PR.Number))
-		comparison, err := op.CompareBranches(ctx, repo, detail.BaseRefName, detail.HeadRefName)
-		if err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			return result, fmt.Errorf("comparing branches for PR #%d: %w", item.PR.Number, err)
-		}
-
-		rebased := comparison.BehindBy > 0
-		if rebased {
-			log.Info("branch behind base, requesting rebase", "number", item.PR.Number, "behind_by", comparison.BehindBy)
-			progress.SetStatus(fmt.Sprintf("Requesting rebase for PR #%d", item.PR.Number))
-			if err := op.CommentOnPR(ctx, repo, item.PR.Number, "@dependabot rebase"); err != nil {
-				record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-				return result, fmt.Errorf("requesting rebase for PR #%d: %w", item.PR.Number, err)
-			}
-			if err := waitForBranchUpdate(ctx, op, repo, detail.BaseRefName, detail.HeadRefName, item.PR.Number, cfg, log, progress); err != nil {
-				record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-				if setAside(item, err) {
-					continue
-				}
-				return result, fmt.Errorf("waiting for rebase on PR #%d: %w", item.PR.Number, err)
-			}
-		}
-
-		cr, err := waitForChecks(ctx, op, repo, item.PR.Number, rebased, cfg, log, progress)
-		if err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				return result, err
-			}
-			if setAside(item, err) {
-				continue
-			}
-			return result, executionFailure(item.PR.Number, err)
-		}
-		if len(cr.Failed) > 0 {
-			log.Warn("admin override: continuing despite failed CI checks", "pr", item.PR.Number, "failed_checks", len(cr.Failed))
-			for _, f := range cr.Failed {
-				log.Warn("admin override: bypassed failed check", "pr", item.PR.Number, "check", f.Name, "conclusion", f.Conclusion, "state", f.State)
-			}
-		}
-
-		progress.SetStatus(fmt.Sprintf("Re-checking PR #%d before merge", item.PR.Number))
-		detail, err = op.ViewPullRequest(ctx, repo, item.PR.Number)
-		if err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			return result, fmt.Errorf("re-checking PR #%d before merge: %w", item.PR.Number, err)
-		}
-
-		if cr.HeadSHA != "" && detail.HeadRefOid != cr.HeadSHA {
-			headErr := fmt.Errorf("PR #%d: checks passed for %s but head is now %s: %w", item.PR.Number, cr.HeadSHA, detail.HeadRefOid, ErrHeadChanged)
-			record(item, statusFailed, headErr, fmt.Sprintf("Failed PR #%d: head changed", item.PR.Number))
-			if setAside(item, headErr) {
-				continue
-			}
-			return result, executionFailure(item.PR.Number, headErr)
-		}
-
-		if detail.Mergeable == "CONFLICTING" {
-			mergeErr := fmt.Errorf("PR #%d: %w", item.PR.Number, ErrMergeConflict)
-			record(item, statusFailed, mergeErr, fmt.Sprintf("Failed PR #%d: merge conflict", item.PR.Number))
-			if setAside(item, mergeErr) {
-				continue
-			}
-			return result, executionFailure(item.PR.Number, mergeErr)
-		}
-
-		comparison, err = op.CompareBranches(ctx, repo, detail.BaseRefName, detail.HeadRefName)
-		if err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			return result, fmt.Errorf("final branch comparison for PR #%d: %w", item.PR.Number, err)
-		}
-		if comparison.BehindBy > 0 {
-			mergeErr := fmt.Errorf("PR #%d: branch still %d commit(s) behind base after update: %w", item.PR.Number, comparison.BehindBy, ErrBranchBehind)
-			record(item, statusFailed, mergeErr, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			if setAside(item, mergeErr) {
-				continue
-			}
-			return result, executionFailure(item.PR.Number, mergeErr)
-		}
-
-		if err := op.CheckMergeAllowed(ctx, repo, item.PR.Number, cfg.MergeMethod); err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			return result, executionFailure(item.PR.Number, err)
-		}
-
-		progress.SetStatus(fmt.Sprintf("Approving PR #%d", item.PR.Number))
-		if err := op.ApprovePullRequest(ctx, repo, item.PR.Number); err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			return result, fmt.Errorf("approving PR #%d: %w", item.PR.Number, err)
-		}
-
-		progress.SetStatus(fmt.Sprintf("Merging PR #%d", item.PR.Number))
-		if err := op.MergePullRequest(ctx, repo, item.PR.Number, cfg.Admin, cfg.MergeMethod, cr.HeadSHA); err != nil {
-			record(item, statusFailed, err, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-			return result, fmt.Errorf("merging PR #%d: %w", item.PR.Number, err)
-		}
-
-		log.Info("PR merged", "number", item.PR.Number)
-		record(item, statusMerged, nil, fmt.Sprintf("Merged PR #%d", item.PR.Number))
-
-		if i < total-1 {
-			if err := sleepFunc(ctx, cfg.PostMergeDelay); err != nil {
-				return result, err
-			}
-			progress.SetStatus(fmt.Sprintf("Confirming merge for PR #%d", item.PR.Number))
-			mergedDetail, err := op.ViewPullRequest(ctx, repo, item.PR.Number)
-			if err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return result, err
-				}
-				failedErr := fmt.Errorf("confirming merged PR #%d: %w", item.PR.Number, err)
-				markLastFailed(item, failedErr, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-				return result, executionFailure(item.PR.Number, failedErr)
-			}
-			mergeSHA := mergedDetail.MergeCommit.OID
-			if mergeSHA == "" {
-				failedErr := fmt.Errorf("confirming merged PR #%d: merge commit SHA is empty", item.PR.Number)
-				markLastFailed(item, failedErr, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-				return result, executionFailure(item.PR.Number, failedErr)
-			}
-			if err := waitForPostMergeCI(ctx, op, repo, detail.BaseRefName, mergeSHA, cfg, log, progress); err != nil {
-				if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-					return result, err
-				}
-				failedErr := fmt.Errorf("post-merge CI failed after PR #%d: %w", item.PR.Number, err)
-				markLastFailed(item, failedErr, fmt.Sprintf("Failed PR #%d", item.PR.Number))
-				return result, executionFailure(item.PR.Number, failedErr)
-			}
-			updateLastDuration(item)
-		} else {
-			log.Info("last PR in plan, skipping post-merge CI wait", "number", item.PR.Number)
-			progress.SetStatus(fmt.Sprintf("Merged PR #%d (last PR, skipping post-merge CI wait)", item.PR.Number))
-		}
+		return result, o.stop
 	}
 
 	if failed := result.FailedPRs(); len(failed) > 0 {
@@ -380,4 +125,168 @@ func Run(ctx context.Context, op Operator, plan planner.Plan, repo string, cfg C
 		return result, fmt.Errorf("%d PR(s) set aside after failing: %s: %w", len(failed), strings.Join(numbers, ", "), ErrExecutionFailed)
 	}
 	return result, nil
+}
+
+// runner processes the PRs of one Run.
+type runner struct {
+	op         Operator
+	repository repo.Repository
+	cfg        Config
+	log        *slog.Logger
+	progress   Progress
+}
+
+// prOutcome is what processing one PR came to: the outcome to record with the PR's error, the
+// progress status that reports it, and the error that stops the run, if any.
+type prOutcome struct {
+	outcome Outcome
+	err     error
+	status  string
+	stop    error
+}
+
+// failure is a PR that failed with err, stopping the run with stop unless it is set aside.
+func failure(number int, err, stop error) prOutcome {
+	return prOutcome{outcome: OutcomeFailed, err: err, status: fmt.Sprintf("Failed PR #%d", number), stop: stop}
+}
+
+// isContextError reports whether err comes from ctx being cancelled or reaching its deadline.
+func isContextError(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
+// process updates, verifies, and merges PR number, then waits for its post-merge CI unless it is
+// the last PR of the plan.
+func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
+	r.progress.SetStatus(fmt.Sprintf("Inspecting PR #%d", number))
+	detail, err := r.op.ViewPullRequest(ctx, r.repository, number)
+	if err != nil {
+		return failure(number, err, fmt.Errorf("viewing PR #%d: %w", number, err))
+	}
+	if detail.State != "OPEN" {
+		r.log.Info("PR closed during run", "number", number, "state", detail.State)
+		return prOutcome{outcome: OutcomeClosedDuringRun, status: fmt.Sprintf("PR #%d closed during run", number)}
+	}
+	if err := r.op.CheckMergeAllowed(ctx, r.repository, number, r.cfg.MergeMethod); err != nil {
+		return failure(number, err, executionFailure(number, err))
+	}
+
+	r.progress.SetStatus(fmt.Sprintf("Checking branch state for PR #%d", number))
+	comparison, err := r.op.CompareBranches(ctx, r.repository, detail.BaseRefName, detail.HeadRefName)
+	if err != nil {
+		return failure(number, err, fmt.Errorf("comparing branches for PR #%d: %w", number, err))
+	}
+
+	rebased := comparison.BehindBy > 0
+	if rebased {
+		r.log.Info("branch behind base, requesting rebase", "number", number, "behind_by", comparison.BehindBy)
+		r.progress.SetStatus(fmt.Sprintf("Requesting rebase for PR #%d", number))
+		if err := r.op.CommentOnPR(ctx, r.repository, number, "@dependabot rebase"); err != nil {
+			return failure(number, err, fmt.Errorf("requesting rebase for PR #%d: %w", number, err))
+		}
+		if err := r.waitForBranchUpdate(ctx, detail.BaseRefName, detail.HeadRefName, number); err != nil {
+			return failure(number, err, fmt.Errorf("waiting for rebase on PR #%d: %w", number, err))
+		}
+	}
+
+	cr, err := r.waitForChecks(ctx, number, rebased)
+	if err != nil {
+		if isContextError(err) {
+			return failure(number, err, err)
+		}
+		return failure(number, err, executionFailure(number, err))
+	}
+	if len(cr.Failed) > 0 {
+		r.log.Warn("admin override: continuing despite failed CI checks", "pr", number, "failed_checks", len(cr.Failed))
+		for _, f := range cr.Failed {
+			r.log.Warn("admin override: bypassed failed check", "pr", number, "check", f.Name, "conclusion", f.Conclusion, "state", f.State)
+		}
+	}
+
+	r.progress.SetStatus(fmt.Sprintf("Re-checking PR #%d before merge", number))
+	detail, err = r.op.ViewPullRequest(ctx, r.repository, number)
+	if err != nil {
+		return failure(number, err, fmt.Errorf("re-checking PR #%d before merge: %w", number, err))
+	}
+	if cr.HeadSHA != "" && detail.HeadRefOid != cr.HeadSHA {
+		headErr := fmt.Errorf("PR #%d: checks passed for %s but head is now %s: %w", number, cr.HeadSHA, detail.HeadRefOid, ErrHeadChanged)
+		o := failure(number, headErr, executionFailure(number, headErr))
+		o.status += ": head changed"
+		return o
+	}
+	if detail.Mergeable == "CONFLICTING" {
+		mergeErr := fmt.Errorf("PR #%d: %w", number, ErrMergeConflict)
+		o := failure(number, mergeErr, executionFailure(number, mergeErr))
+		o.status += ": merge conflict"
+		return o
+	}
+	comparison, err = r.op.CompareBranches(ctx, r.repository, detail.BaseRefName, detail.HeadRefName)
+	if err != nil {
+		return failure(number, err, fmt.Errorf("final branch comparison for PR #%d: %w", number, err))
+	}
+	if comparison.BehindBy > 0 {
+		behindErr := fmt.Errorf("PR #%d: branch still %d commit(s) behind base after update: %w", number, comparison.BehindBy, ErrBranchBehind)
+		return failure(number, behindErr, executionFailure(number, behindErr))
+	}
+	if err := r.op.CheckMergeAllowed(ctx, r.repository, number, r.cfg.MergeMethod); err != nil {
+		return failure(number, err, executionFailure(number, err))
+	}
+
+	r.progress.SetStatus(fmt.Sprintf("Approving PR #%d", number))
+	if err := r.op.ApprovePullRequest(ctx, r.repository, number); err != nil {
+		return failure(number, err, fmt.Errorf("approving PR #%d: %w", number, err))
+	}
+	r.progress.SetStatus(fmt.Sprintf("Merging PR #%d", number))
+	if err := r.op.MergePullRequest(ctx, r.repository, number, r.cfg.Admin, r.cfg.MergeMethod, cr.HeadSHA); err != nil {
+		return failure(number, err, fmt.Errorf("merging PR #%d: %w", number, err))
+	}
+	r.log.Info("PR merged", "number", number)
+	r.progress.SetStatus(fmt.Sprintf("Merged PR #%d", number))
+	// The PR counts as done once it merges, so the progress bar does not wait out its post-merge CI.
+	r.progress.Increment()
+
+	if last {
+		r.log.Info("last PR in plan, skipping post-merge CI wait", "number", number)
+		return prOutcome{outcome: OutcomeMerged, status: fmt.Sprintf("Merged PR #%d (last PR, skipping post-merge CI wait)", number)}
+	}
+	return r.confirmPostMerge(ctx, number, detail.BaseRefName)
+}
+
+// confirmPostMerge waits for the post-merge CI that merged PR number started on base.
+func (r runner) confirmPostMerge(ctx context.Context, number int, base string) prOutcome {
+	merged := prOutcome{outcome: OutcomeMerged, status: fmt.Sprintf("Merged PR #%d", number)}
+	ciFailed := func(err error) prOutcome {
+		return prOutcome{
+			outcome: OutcomeMergedPostMergeCIFailed,
+			err:     err,
+			status:  fmt.Sprintf("Merged PR #%d, post-merge CI failed", number),
+			stop:    executionFailure(number, err),
+		}
+	}
+
+	if err := sleep(ctx, r.cfg.PostMergeDelay); err != nil {
+		merged.stop = err
+		return merged
+	}
+	r.progress.SetStatus(fmt.Sprintf("Confirming merge for PR #%d", number))
+	mergedDetail, err := r.op.ViewPullRequest(ctx, r.repository, number)
+	if err != nil {
+		if isContextError(err) {
+			merged.stop = err
+			return merged
+		}
+		return ciFailed(fmt.Errorf("confirming merged PR #%d: %w", number, err))
+	}
+	mergeSHA := mergedDetail.MergeCommit.OID
+	if mergeSHA == "" {
+		return ciFailed(fmt.Errorf("confirming merged PR #%d: merge commit SHA is empty", number))
+	}
+	if err := r.waitForPostMergeCI(ctx, base, mergeSHA); err != nil {
+		if isContextError(err) {
+			merged.stop = err
+			return merged
+		}
+		return ciFailed(fmt.Errorf("post-merge CI failed after PR #%d: %w", number, err))
+	}
+	return merged
 }

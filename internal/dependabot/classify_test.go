@@ -5,8 +5,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/JakeTRogers/depflow/internal/githubcli"
 )
 
 func TestIsAuthor(t *testing.T) {
@@ -42,9 +40,7 @@ func TestIsAuthor(t *testing.T) {
 func TestNormalizeRejectsNonDependabot(t *testing.T) {
 	t.Parallel()
 
-	_, ok := Normalize(githubcli.PullRequest{
-		Author: githubcli.PullRequestAuthor{Login: "octocat"},
-	})
+	_, ok := Normalize(RawPR{Author: "octocat"})
 	if ok {
 		t.Fatal("Normalize() ok = true, want false")
 	}
@@ -53,9 +49,7 @@ func TestNormalizeRejectsNonDependabot(t *testing.T) {
 func TestNormalizeRejectsDependabotLookalikeAuthor(t *testing.T) {
 	t.Parallel()
 
-	_, ok := Normalize(githubcli.PullRequest{
-		Author: githubcli.PullRequestAuthor{Login: "team/dependabot"},
-	})
+	_, ok := Normalize(RawPR{Author: "team/dependabot"})
 	if ok {
 		t.Fatal("Normalize() ok = true, want false")
 	}
@@ -64,14 +58,14 @@ func TestNormalizeRejectsDependabotLookalikeAuthor(t *testing.T) {
 func TestNormalizeClassifiesDeveloperTooling(t *testing.T) {
 	t.Parallel()
 
-	pr, ok := Normalize(githubcli.PullRequest{
-		Number:      42,
-		Title:       "Bump github.com/golangci/golangci-lint from 1.58.0 to 1.59.0",
-		URL:         "https://example.test/pr/42",
-		Author:      githubcli.PullRequestAuthor{Login: "dependabot[bot]"},
-		Labels:      []githubcli.PullRequestLabel{{Name: "dependencies"}},
-		HeadRefName: "dependabot/go_modules/github.com/golangci/golangci-lint-1.59.0",
-		BaseRefName: "main",
+	pr, ok := Normalize(RawPR{
+		Number:  42,
+		Title:   "Bump github.com/golangci/golangci-lint from 1.58.0 to 1.59.0",
+		URL:     "https://example.test/pr/42",
+		Author:  "dependabot[bot]",
+		Labels:  []string{"dependencies"},
+		HeadRef: "dependabot/go_modules/github.com/golangci/golangci-lint-1.59.0",
+		BaseRef: "main",
 	})
 	if !ok {
 		t.Fatal("Normalize() ok = false, want true")

@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // PRDetail captures the detailed PR state needed for execute operations.
@@ -34,7 +36,7 @@ type StatusCheck struct {
 }
 
 // ViewPullRequest returns detailed PR state including mergeability and check status.
-func (c *client) ViewPullRequest(ctx context.Context, repo string, number int) (PRDetail, error) {
+func (c *client) ViewPullRequest(ctx context.Context, repository repo.Repository, number int) (PRDetail, error) {
 	args := []string{
 		"pr",
 		"view",
@@ -42,9 +44,7 @@ func (c *client) ViewPullRequest(ctx context.Context, repo string, number int) (
 		"--json",
 		"number,title,state,mergeable,mergeCommit,headRefName,headRefOid,baseRefName,statusCheckRollup",
 	}
-	if repo != "" {
-		args = append(args, "--repo", repo)
-	}
+	args = append(args, repository.RepoArgs()...)
 
 	var detail PRDetail
 	if err := c.runJSON(ctx, &detail, args...); err != nil {

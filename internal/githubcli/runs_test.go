@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestListWorkflowRuns(t *testing.T) {
@@ -16,7 +18,7 @@ func TestListWorkflowRuns(t *testing.T) {
 	]`)}
 	client := newClient(executor)
 
-	runs, err := client.ListWorkflowRuns(context.Background(), "owner/repo", "dependabot/go/go-1.22")
+	runs, err := client.ListWorkflowRuns(context.Background(), ownerRepo, "dependabot/go/go-1.22")
 	if err != nil {
 		t.Fatalf("ListWorkflowRuns() error = %v", err)
 	}
@@ -42,7 +44,7 @@ func TestListWorkflowRuns(t *testing.T) {
 		"--json",
 		"name,status,conclusion,headSha,event,startedAt",
 		"--repo",
-		"owner/repo",
+		"github.com/owner/repo",
 	}
 	if len(executor.calls) != 1 {
 		t.Fatalf("len(calls) = %d, want 1", len(executor.calls))
@@ -57,7 +59,7 @@ func TestListWorkflowRunsWrapsExecutionErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{err: errors.New("boom")})
 
-	_, err := client.ListWorkflowRuns(context.Background(), "", "main")
+	_, err := client.ListWorkflowRuns(context.Background(), repo.Repository{}, "main")
 	if err == nil {
 		t.Fatal("ListWorkflowRuns() error = nil, want non-nil")
 	}
@@ -74,7 +76,7 @@ func TestListWorkflowRunsWrapsJSONErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{output: []byte(`{`)})
 
-	_, err := client.ListWorkflowRuns(context.Background(), "", "main")
+	_, err := client.ListWorkflowRuns(context.Background(), repo.Repository{}, "main")
 	if err == nil {
 		t.Fatal("ListWorkflowRuns() error = nil, want non-nil")
 	}

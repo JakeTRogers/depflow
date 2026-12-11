@@ -6,12 +6,13 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -34,54 +35,25 @@ var resumeFlags = []string{
 	"show-timing",
 }
 
-// resumeItems returns the PRs a rerun should process, in plan order: every PR that failed without
-// merging (the one that stopped execution, or each one --skip-failed set aside) and every PR that
-// was never attempted.
-func resumeItems(plan planner.Plan, result *executor.Result) (resume []planner.PlannedPR, notAttempted []int) {
-	processed := make(map[int]executor.PRResult)
-	if result != nil {
-		for _, pr := range result.Processed {
-			processed[pr.Item.PR.Number] = pr
-		}
-	}
-
-	for _, item := range plan.Items {
-		pr, ok := processed[item.PR.Number]
-		switch {
-		case !ok:
-			resume = append(resume, item)
-			notAttempted = append(notAttempted, item.PR.Number)
-		case pr.Error != nil && !pr.Merged:
-			resume = append(resume, item)
-		}
-	}
-	return resume, notAttempted
-}
-
-// writeResumePlan saves the PRs left after a stopped run as a plan file and prints how to
-// continue from it.
-func writeResumePlan(cmd *cobra.Command, deps commandDeps, resume []planner.PlannedPR, result *executor.Result, repo string) error {
+// writeResumePlan saves the PRs a stopped run left, set-aside PRs first and then those not
+// attempted, as a plan file and prints how to continue from it.
+func writeResumePlan(cmd *cobra.Command, deps commandDeps, setAside, notAttempted []planner.PlannedPR, repository repo.Repository) error {
+	resume := slices.Concat(setAside, notAttempted)
 	file, err := os.CreateTemp(deps.resumeDir, "depflow-resume-*.txt")
 	if err != nil {
 		return fmt.Errorf("creating resume plan: %w", err)
 	}
-	writeErr := planfile.Write(file, repo, time.Now(), resume, nil)
+	writeErr := planfile.Write(file, repository.String(), time.Now(), resume, nil)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return fmt.Errorf("saving resume plan %s: %w", file.Name(), err)
 	}
 
-	var retried []int
-	for _, failed := range result.FailedPRs() {
-		if !failed.Merged {
-			retried = append(retried, failed.Item.PR.Number)
-		}
-	}
 	note := ""
 	switch {
-	case len(retried) == 1 && retried[0] == resume[0].PR.Number:
-		note = fmt.Sprintf(" (#%d failed and is listed first; change it to skip to leave it out)", retried[0])
-	case len(retried) > 0:
-		note = fmt.Sprintf(" (failed PRs %s are included; change their lines to skip to leave them out)", formatPRNumbers(retried))
+	case len(setAside) == 1:
+		note = fmt.Sprintf(" (#%d failed and is listed first; change it to skip to leave it out)", setAside[0].PR.Number)
+	case len(setAside) > 1:
+		note = fmt.Sprintf(" (failed PRs %s are included; change their lines to skip to leave them out)", formatPRNumbers(prNumbers(setAside, func(item planner.PlannedPR) int { return item.PR.Number })))
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "\nResume plan for %d PR(s) written to %s%s.\n%s\n",
 		len(resume), file.Name(), note, resumeHint(cmd, file.Name(), runtime.GOOS))
@@ -130,19 +102,20 @@ func shellQuote(value, goos string) string {
 	return "'" + strings.ReplaceAll(value, "'", `'\''`) + "'"
 }
 
-func prResultNumbers(results []executor.PRResult) []int {
-	numbers := make([]int, 0, len(results))
-	for _, pr := range results {
-		numbers = append(numbers, pr.Item.PR.Number)
+// prNumbers returns the PR number that number reads from each of values, in order.
+func prNumbers[T any](values []T, number func(T) int) []int {
+	numbers := make([]int, 0, len(values))
+	for _, value := range values {
+		numbers = append(numbers, number(value))
 	}
 	return numbers
 }
 
-func writeNotAttempted(w io.Writer, notAttempted []int) error {
+func writeNotAttempted(w io.Writer, notAttempted []planner.PlannedPR) error {
 	if len(notAttempted) == 0 {
 		return nil
 	}
-	if _, err := fmt.Fprintf(w, "Not attempted: %s\n", formatPRNumbers(notAttempted)); err != nil {
+	if _, err := fmt.Fprintf(w, "Not attempted: %s\n", formatPRNumbers(prNumbers(notAttempted, func(item planner.PlannedPR) int { return item.PR.Number }))); err != nil {
 		return fmt.Errorf("writing execution summary: %w", err)
 	}
 	return nil
