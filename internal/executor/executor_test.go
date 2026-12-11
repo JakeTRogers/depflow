@@ -108,6 +108,24 @@ func TestMergePolicyChanges(t *testing.T) {
 	}
 }
 
+func TestMergeGuardsRunForEveryPR(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(openPR(1), openPR(2))
+
+		if _, err := Run(t.Context(), fake, planOf(1, 2), testRepo, testConfig(), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		// Each PR, the first included, is checked before its branch is compared or updated, then
+		// again after its final comparison, just before approval.
+		want := "[check-merge-allowed #1 compare dependabot/pr-1 compare dependabot/pr-1 check-merge-allowed #1 approve #1 merge #1 " +
+			"check-merge-allowed #2 compare dependabot/pr-2 compare dependabot/pr-2 check-merge-allowed #2 approve #2 merge #2]"
+		if got := fmt.Sprint(fake.Calls(githubtest.OpCheckMergeAllowed, githubtest.OpCompare, githubtest.OpApprove, githubtest.OpMerge)); got != want {
+			t.Fatalf("calls = %s\nwant    %s", got, want)
+		}
+	})
+}
+
 func TestMergeMethodsPostMergeCI(t *testing.T) {
 	t.Parallel()
 	for _, method := range []string{"merge", "squash", "rebase"} {
@@ -137,8 +155,8 @@ func TestRunNeedsAMergeMethod(t *testing.T) {
 	cfg := testConfig()
 	cfg.MergeMethod = merge.Method{}
 	result, err := Run(t.Context(), fake, planOf(1), testRepo, cfg, nil, nil)
-	if err == nil || !strings.Contains(err.Error(), "no merge method") {
-		t.Fatalf("Run error = %v, want no merge method error", err)
+	if !errors.Is(err, merge.ErrNoMethod) {
+		t.Fatalf("Run error = %v, want %v", err, merge.ErrNoMethod)
 	}
 	if calls := fake.Calls(); len(calls) != 0 {
 		t.Fatalf("calls = %v, want none for the zero merge method", calls)

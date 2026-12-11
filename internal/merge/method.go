@@ -2,9 +2,13 @@
 package merge
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 )
+
+// ErrNoMethod rejects the zero Method where a merge method is needed: it names no way to merge.
+var ErrNoMethod = errors.New("no merge method given")
 
 // Method is a merge method: how GitHub combines a pull request into its base branch, by a merge
 // commit, a squash, or a rebase. Only ParseMethod, Methods, Merge, Squash and Rebase make one, each

@@ -19,9 +19,6 @@ type MergeCapabilities struct {
 	Methods []merge.Method
 }
 
-// errNoMergeMethod rejects the zero merge.Method, which names no way to merge.
-var errNoMergeMethod = errors.New("no merge method given")
-
 // ErrMergeQueueUnsupported marks a known queue policy rather than a lookup failure.
 var ErrMergeQueueUnsupported = errors.New("queue-managed merging is not supported by depflow (including --admin)")
 
@@ -32,21 +29,27 @@ type MethodNotAllowedError struct {
 }
 
 func (err *MethodNotAllowedError) Error() string {
-	names := make([]string, 0, len(err.Capabilities.Methods))
-	for _, method := range err.Capabilities.Methods {
-		names = append(names, method.String())
-	}
-	allowed := strings.Join(names, ", ")
+	allowed := err.Capabilities.MethodList()
 	if allowed == "" {
 		allowed = "none"
 	}
 	return fmt.Sprintf("merge method %q is disabled for %s; repository-enabled methods: %s", err.Method, err.Capabilities.Repo, allowed)
 }
 
+// MethodList names the enabled merge methods, separated by commas, such as "squash, rebase". It is
+// empty when the repository enables none.
+func (caps MergeCapabilities) MethodList() string {
+	names := make([]string, 0, len(caps.Methods))
+	for _, method := range caps.Methods {
+		names = append(names, method.String())
+	}
+	return strings.Join(names, ", ")
+}
+
 // Require rejects methods that the repository explicitly disables.
 func (caps MergeCapabilities) Require(method merge.Method) error {
 	if method.IsZero() {
-		return errNoMergeMethod
+		return merge.ErrNoMethod
 	}
 	if !slices.Contains(caps.Methods, method) {
 		return &MethodNotAllowedError{Method: method, Capabilities: caps}
@@ -101,7 +104,7 @@ func (c *client) ReadMergeCapabilities(ctx context.Context, repository repo.Repo
 // CheckMergeAllowed refreshes repository permissions and rejects queue-managed PRs.
 func (c *client) CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method merge.Method) error {
 	if method.IsZero() {
-		return fmt.Errorf("checking merge policy for PR #%d: %w", number, errNoMergeMethod)
+		return fmt.Errorf("checking merge policy for PR #%d: %w", number, merge.ErrNoMethod)
 	}
 	args, err := apiArgs(repository, graphqlEndpoint)
 	if err != nil {

@@ -14,7 +14,7 @@ import (
 // verified.
 func (c *client) MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method merge.Method, headSHA string) error {
 	if method.IsZero() {
-		return fmt.Errorf("merging pull request #%d: %w", number, errNoMergeMethod)
+		return fmt.Errorf("merging pull request #%d: %w", number, merge.ErrNoMethod)
 	}
 	args := []string{
 		"pr",

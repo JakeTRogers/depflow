@@ -32,18 +32,18 @@ func TestMergePolicyNeedsAMergeMethod(t *testing.T) {
 	t.Parallel()
 	exec := &stubExecutor{}
 	client := newClient(exec)
-	if err := client.MergePullRequest(context.Background(), acmeTool, 42, false, merge.Method{}, ""); err == nil || !strings.Contains(err.Error(), "no merge method given") {
-		t.Fatalf("MergePullRequest error = %v, want no merge method error", err)
+	if err := client.MergePullRequest(context.Background(), acmeTool, 42, false, merge.Method{}, ""); err == nil || err.Error() != "merging pull request #42: no merge method given" || !errors.Is(err, merge.ErrNoMethod) {
+		t.Fatalf("MergePullRequest error = %v, want %v", err, merge.ErrNoMethod)
 	}
-	if err := client.CheckMergeAllowed(context.Background(), acmeTool, 42, merge.Method{}); err == nil || !strings.Contains(err.Error(), "no merge method given") {
-		t.Fatalf("CheckMergeAllowed error = %v, want no merge method error", err)
+	if err := client.CheckMergeAllowed(context.Background(), acmeTool, 42, merge.Method{}); err == nil || err.Error() != "checking merge policy for PR #42: no merge method given" || !errors.Is(err, merge.ErrNoMethod) {
+		t.Fatalf("CheckMergeAllowed error = %v, want %v", err, merge.ErrNoMethod)
 	}
 	if len(exec.calls) != 0 {
 		t.Fatalf("gh calls = %v, want none for the zero merge method", exec.calls)
 	}
 	caps := MergeCapabilities{Repo: acmeTool, Methods: []merge.Method{merge.MustParseMethod("merge")}}
-	if err := caps.Require(merge.Method{}); err == nil || !strings.Contains(err.Error(), "no merge method given") {
-		t.Fatalf("Require error = %v, want no merge method error", err)
+	if err := caps.Require(merge.Method{}); err == nil || err.Error() != "no merge method given" || !errors.Is(err, merge.ErrNoMethod) {
+		t.Fatalf("Require error = %v, want %v", err, merge.ErrNoMethod)
 	}
 }
 
@@ -148,6 +148,22 @@ func TestCheckMergeAllowedNeedsARepository(t *testing.T) {
 	err := newClient(exec).CheckMergeAllowed(context.Background(), repo.Repository{}, 42, merge.MustParseMethod("merge"))
 	if err == nil || !strings.Contains(err.Error(), "no repository given") || len(exec.calls) != 0 {
 		t.Fatalf("error = %v, calls = %v; want no repository error without calling gh", err, exec.calls)
+	}
+}
+
+func TestMergeCapabilitiesMethodListNamesTheEnabledMethods(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		enabled []merge.Method
+		want    string
+	}{
+		{merge.Methods(), "merge, squash, rebase"},
+		{[]merge.Method{merge.Squash()}, "squash"},
+		{nil, ""},
+	} {
+		if got := (MergeCapabilities{Repo: acmeTool, Methods: test.enabled}).MethodList(); got != test.want {
+			t.Fatalf("MethodList() = %q, want %q", got, test.want)
+		}
 	}
 }
 
