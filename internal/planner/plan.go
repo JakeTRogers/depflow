@@ -61,23 +61,31 @@ func Build(prs []dependabot.PR) Plan {
 		left := items[i]
 		right := items[j]
 
+		// Non-releasing PRs go first, so every PR that does not release merges before the first one
+		// that does.
+		leftReleaseRank := releaseImpactRank(left.PR.Classification.ReleaseImpact)
+		rightReleaseRank := releaseImpactRank(right.PR.Classification.ReleaseImpact)
+		if less, differ := lessByRank(leftReleaseRank, rightReleaseRank); differ {
+			return less
+		}
+
 		leftBucketRank := bucketRank(left.Bucket)
 		rightBucketRank := bucketRank(right.Bucket)
-		if leftBucketRank != rightBucketRank {
-			return leftBucketRank < rightBucketRank
+		if less, differ := lessByRank(leftBucketRank, rightBucketRank); differ {
+			return less
 		}
 
 		// Within a bucket, security updates go first, most severe first.
 		leftSecurityRank := securityRank(left.PR.Classification.Security)
 		rightSecurityRank := securityRank(right.PR.Classification.Security)
-		if leftSecurityRank != rightSecurityRank {
-			return leftSecurityRank < rightSecurityRank
+		if less, differ := lessByRank(leftSecurityRank, rightSecurityRank); differ {
+			return less
 		}
 
 		leftChangeRank := changeKindRank(left.PR.Classification.ChangeKind)
 		rightChangeRank := changeKindRank(right.PR.Classification.ChangeKind)
-		if leftChangeRank != rightChangeRank {
-			return leftChangeRank < rightChangeRank
+		if less, differ := lessByRank(leftChangeRank, rightChangeRank); differ {
+			return less
 		}
 
 		leftEcosystem := strings.ToLower(left.PR.Classification.Ecosystem)
@@ -156,24 +164,63 @@ func selectBucket(classification dependabot.Classification) Bucket {
 	}
 }
 
+// Ranks order PRs within the plan: a lower rank is processed first. Release-impact ranks come
+// before bucket ranks, so the sort compares them first.
+const (
+	releaseRankNonReleasing = iota + 1
+	releaseRankUnknown
+	releaseRankReleasing
+)
+
+const (
+	bucketRankCI = iota + 1
+	bucketRankDevTooling
+	bucketRankPatch
+	bucketRankMinor
+	bucketRankGrouped
+	bucketRankUnknown
+	bucketRankMajor
+	// bucketRankUnrecognized sorts any bucket this package does not define after the known ones.
+	bucketRankUnrecognized
+)
+
+// lessByRank reports whether left sorts before right. differ is false when the ranks tie, so the
+// caller moves on to the next tie-breaker.
+func lessByRank(left, right int) (less, differ bool) {
+	return left < right, left != right
+}
+
+// releaseImpactRank orders non-releasing PRs first, then unknown, then releasing. An empty release
+// impact counts as unknown, so a classification without a commit type keeps the bucket order.
+func releaseImpactRank(impact dependabot.ReleaseImpact) int {
+	switch impact {
+	case dependabot.ReleaseNonReleasing:
+		return releaseRankNonReleasing
+	case dependabot.ReleaseReleasing:
+		return releaseRankReleasing
+	default:
+		return releaseRankUnknown
+	}
+}
+
 func bucketRank(bucket Bucket) int {
 	switch bucket {
 	case BucketCI:
-		return 1
+		return bucketRankCI
 	case BucketDevTooling:
-		return 2
+		return bucketRankDevTooling
 	case BucketPatch:
-		return 3
+		return bucketRankPatch
 	case BucketMinor:
-		return 4
+		return bucketRankMinor
 	case BucketGrouped:
-		return 5
+		return bucketRankGrouped
 	case BucketUnknown:
-		return 6
+		return bucketRankUnknown
 	case BucketMajor:
-		return 7
+		return bucketRankMajor
 	default:
-		return 8
+		return bucketRankUnrecognized
 	}
 }
 

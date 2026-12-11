@@ -361,3 +361,73 @@ func TestBuildOrdersFormerInfraKeywordsByChangeKind(t *testing.T) {
 		t.Fatalf("plan = %v, want %v", got, want)
 	}
 }
+
+func TestBuildOrdersNonReleasingBeforeUnknownBeforeReleasing(t *testing.T) {
+	t.Parallel()
+
+	plan := Build([]dependabot.PR{
+		newPR(1, "fix(deps): bump alpha from 1.0.0 to 1.0.1", dependabot.Classification{ChangeKind: dependabot.ChangePatch, ReleaseImpact: dependabot.ReleaseReleasing}),
+		newPR(2, "Bump beta from 1.0.0 to 1.1.0", dependabot.Classification{ChangeKind: dependabot.ChangeMinor, ReleaseImpact: dependabot.ReleaseUnknown}),
+		newPR(3, "build(deps)!: bump gamma from 1.0.0 to 2.0.0", dependabot.Classification{ChangeKind: dependabot.ChangeMajor, ReleaseImpact: dependabot.ReleaseReleasing}),
+		newPR(4, "build(deps): bump delta from 1.0.0 to 2.0.0", dependabot.Classification{ChangeKind: dependabot.ChangeMajor, ReleaseImpact: dependabot.ReleaseNonReleasing}),
+		newPR(5, "ci(actions): bump epsilon from 4.0.0 to 4.0.1", dependabot.Classification{ChangeKind: dependabot.ChangePatch, CI: true, Ecosystem: "github-actions", ReleaseImpact: dependabot.ReleaseNonReleasing}),
+	})
+
+	// Each release-impact group keeps bucket order: non-releasing ci (5) then non-releasing major (4),
+	// then the unknown minor (2), then releasing patch (1) before releasing major (3).
+	got := planNumbers(plan)
+	want := []int{5, 4, 2, 1, 3}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("order = %#v, want %#v", got, want)
+	}
+}
+
+func TestBuildPutsNonReleasingMajorBeforeReleasingPatch(t *testing.T) {
+	t.Parallel()
+
+	plan := Build([]dependabot.PR{
+		newPR(1, "fix(deps): bump alpha from 1.0.0 to 1.0.1", dependabot.Classification{ChangeKind: dependabot.ChangePatch, ReleaseImpact: dependabot.ReleaseReleasing}),
+		newPR(2, "build(deps): bump beta from 1.0.0 to 2.0.0", dependabot.Classification{ChangeKind: dependabot.ChangeMajor, ReleaseImpact: dependabot.ReleaseNonReleasing}),
+	})
+
+	got := planNumbers(plan)
+	want := []int{2, 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("order = %#v, want %#v", got, want)
+	}
+	if plan.Items[0].Bucket != BucketMajor {
+		t.Fatalf("non-releasing major bucket = %q, want %q", plan.Items[0].Bucket, BucketMajor)
+	}
+}
+
+func TestBuildKeepsSecurityWithinReleaseImpactGroup(t *testing.T) {
+	t.Parallel()
+
+	critical := dependabot.SecurityStatus{Update: true, Severity: "critical"}
+	plan := Build([]dependabot.PR{
+		newPR(1, "fix(deps): bump alpha from 1.0.0 to 1.0.1", dependabot.Classification{ChangeKind: dependabot.ChangePatch, ReleaseImpact: dependabot.ReleaseReleasing, Security: critical}),
+		newPR(2, "build(deps): bump beta from 1.0.0 to 1.0.1", dependabot.Classification{ChangeKind: dependabot.ChangePatch, ReleaseImpact: dependabot.ReleaseNonReleasing}),
+	})
+
+	got := planNumbers(plan)
+	want := []int{2, 1}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("order = %#v, want %#v: a releasing critical update must follow a non-releasing PR", got, want)
+	}
+}
+
+func TestBuildWithoutCommitTypesKeepsBucketOrder(t *testing.T) {
+	t.Parallel()
+
+	plan := Build([]dependabot.PR{
+		newPR(3, "Bump gamma from 1.0.0 to 2.0.0", dependabot.Classification{ChangeKind: dependabot.ChangeMajor, ReleaseImpact: dependabot.ReleaseUnknown}),
+		newPR(2, "Bump beta from 1.0.0 to 1.1.0", dependabot.Classification{ChangeKind: dependabot.ChangeMinor, ReleaseImpact: dependabot.ReleaseUnknown}),
+		newPR(1, "Bump alpha from 1.0.0 to 1.0.1", dependabot.Classification{ChangeKind: dependabot.ChangePatch, ReleaseImpact: dependabot.ReleaseUnknown}),
+	})
+
+	got := planNumbers(plan)
+	want := []int{1, 2, 3}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("order = %#v, want %#v", got, want)
+	}
+}
