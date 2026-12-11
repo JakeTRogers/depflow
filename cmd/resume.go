@@ -17,12 +17,18 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// resumeFlags are the execute settings a resumed run must repeat to behave the same way. Filter
-// flags are left out because a plan file already fixes which PRs run.
-var resumeFlags = []string{
+// resumeRootFlags are the root persistent flags a resumed run must repeat. The hint places them
+// before the execute subcommand.
+var resumeRootFlags = []string{
 	"repo",
 	"config",
 	"verbose",
+}
+
+// resumeExecuteFlags are the execute flags a resumed run must repeat to behave the same way. The
+// hint places them after the execute subcommand, which rejects them anywhere else. Filter flags
+// are left out because a plan file already fixes which PRs run.
+var resumeExecuteFlags = []string{
 	"merge-method",
 	"admin",
 	"poll-interval",
@@ -55,8 +61,12 @@ func writeResumePlan(cmd *cobra.Command, deps commandDeps, setAside, notAttempte
 	case len(setAside) > 1:
 		note = fmt.Sprintf(" (failed PRs %s are included; change their lines to skip to leave them out)", formatPRNumbers(prNumbers(setAside, func(item planner.PlannedPR) int { return item.PR.Number })))
 	}
+	goos := deps.resumeGOOS
+	if goos == "" {
+		goos = runtime.GOOS
+	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "\nResume plan for %d PR(s) written to %s%s.\n%s\n",
-		len(resume), file.Name(), note, resumeHint(cmd, file.Name(), runtime.GOOS))
+		len(resume), file.Name(), note, resumeHint(cmd, file.Name(), goos))
 	if err != nil {
 		return fmt.Errorf("writing resume hint: %w", err)
 	}
@@ -68,13 +78,14 @@ func resumeHint(cmd *cobra.Command, path, goos string) string {
 	if goos == "windows" {
 		shell = " in PowerShell"
 	}
-	return fmt.Sprintf("To continue, run%s: depflow%s execute --plan %s", shell, resumeFlagArgs(cmd, goos), shellQuote(path, goos))
+	return fmt.Sprintf("To continue, run%s: depflow%s execute%s --plan %s", shell,
+		resumeFlagArgs(cmd, resumeRootFlags, goos), resumeFlagArgs(cmd, resumeExecuteFlags, goos), shellQuote(path, goos))
 }
 
-// resumeFlagArgs renders the explicitly set resumeFlags of cmd as command-line arguments.
-func resumeFlagArgs(cmd *cobra.Command, goos string) string {
+// resumeFlagArgs renders the explicitly set flags named in names as command-line arguments.
+func resumeFlagArgs(cmd *cobra.Command, names []string, goos string) string {
 	var builder strings.Builder
-	for _, name := range resumeFlags {
+	for _, name := range names {
 		flag := cmd.Flags().Lookup(name)
 		if flag == nil || !flag.Changed {
 			continue

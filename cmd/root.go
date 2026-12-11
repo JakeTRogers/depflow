@@ -27,6 +27,8 @@ type commandDeps struct {
 	editor   planEditor
 	// resumeDir is where execute writes a resume plan after stopping early; empty disables it.
 	resumeDir string
+	// resumeGOOS is the operating system whose shell syntax the resume hint uses; empty means runtime.GOOS.
+	resumeGOOS string
 	// getenv reads the environment, such as GH_HOST; nil reads an empty environment.
 	getenv func(string) string
 }
