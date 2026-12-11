@@ -21,7 +21,10 @@ project_name: depflow
 archives:
   - files:
       - README.md
+      - CONTRIBUTING.md
       - LICENSE
+      - docs/*.md
+      - docs/demo/demo.svg
     # this name template makes the OS and Arch compatible with the results of uname, so that one
     # command can download the right archive. For arm64, uname -m prints aarch64 on Linux but arm64
     # on macOS.
