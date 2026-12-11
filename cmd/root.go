@@ -15,11 +15,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type prOperator interface {
-	executor.Operator
-	ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (githubcli.MergeCapabilities, error)
-}
-
 type repoResolver interface {
 	ResolveRepo(ctx context.Context) (repo.Repository, error)
 }
@@ -27,7 +22,7 @@ type repoResolver interface {
 type commandDeps struct {
 	// lister reads the open PRs, first commits and Dependabot alerts that discovery classifies.
 	lister   discovery.Source
-	operator prOperator
+	operator executor.Operator
 	resolver repoResolver
 	editor   planEditor
 	// resumeDir is where execute writes a resume plan after stopping early; empty disables it.

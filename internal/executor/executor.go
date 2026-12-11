@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
@@ -19,8 +19,9 @@ import (
 type Operator interface {
 	ViewPullRequest(ctx context.Context, repository repo.Repository, number int) (githubcli.PRDetail, error)
 	ApprovePullRequest(ctx context.Context, repository repo.Repository, number int) error
-	MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method, headSHA string) error
-	CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method string) error
+	MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method merge.Method, headSHA string) error
+	CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method merge.Method) error
+	ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (githubcli.MergeCapabilities, error)
 	CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error
 	ListWorkflowRuns(ctx context.Context, repository repo.Repository, branch string) ([]githubcli.WorkflowRun, error)
 	CompareBranches(ctx context.Context, repository repo.Repository, base string, head string) (githubcli.BranchComparison, error)
@@ -37,9 +38,10 @@ type nopProgress struct{}
 func (nopProgress) SetStatus(string) {}
 func (nopProgress) Increment()       {}
 
-// Config controls executor admin override, polling, and timeout behavior.
+// Config controls executor merge method, admin override, polling, and timeout behavior.
 type Config struct {
-	MergeMethod  string
+	// MergeMethod is the merge method every PR merges with; the zero Method is an error.
+	MergeMethod  merge.Method
 	Admin        bool
 	PollInterval time.Duration
 	CheckTimeout time.Duration
@@ -79,11 +81,8 @@ func executionFailure(number int, err error) error {
 // It stops on the first failure, unless cfg.SkipFailed sets the PR aside, and returns the results
 // up to that point.
 func Run(ctx context.Context, op Operator, plan planner.Plan, repository repo.Repository, cfg Config, log *slog.Logger, progress Progress) (*Result, error) {
-	if cfg.MergeMethod == "" {
-		cfg.MergeMethod = "merge"
-	}
-	if err := config.ValidateMethod(cfg.MergeMethod); err != nil {
-		return &Result{}, err
+	if cfg.MergeMethod.IsZero() {
+		return &Result{}, merge.ErrNoMethod
 	}
 	if progress == nil {
 		progress = nopProgress{}
@@ -167,6 +166,10 @@ func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
 		r.log.Info("PR closed during run", "number", number, "state", detail.State)
 		return prOutcome{outcome: OutcomeClosedDuringRun, status: fmt.Sprintf("PR #%d closed during run", number)}
 	}
+	// Merge guards: this check and the one before approval repeat the merge preflight's policy
+	// check for every PR, the first included, because permissions and merge-queue settings can
+	// change during a run; neither duplicates the preflight. This one runs before the branch is
+	// updated.
 	if err := r.op.CheckMergeAllowed(ctx, r.repository, number, r.cfg.MergeMethod); err != nil {
 		return failure(number, err, executionFailure(number, err))
 	}
@@ -228,6 +231,8 @@ func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
 		behindErr := fmt.Errorf("PR #%d: branch still %d commit(s) behind base after update: %w", number, comparison.BehindBy, ErrBranchBehind)
 		return failure(number, behindErr, executionFailure(number, behindErr))
 	}
+	// The second merge guard: the CI wait above can last until cfg.CheckTimeout, so the merge
+	// policy is checked again just before approval.
 	if err := r.op.CheckMergeAllowed(ctx, r.repository, number, r.cfg.MergeMethod); err != nil {
 		return failure(number, err, executionFailure(number, err))
 	}

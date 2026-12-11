@@ -111,6 +111,18 @@ _Avoid_: merge strategy, merge mode
 A saved merge method at global or repository scope.
 _Avoid_: merge setting, default method
 
+**Merge policy**:
+What GitHub allows when merging a PR: the **merge methods** its repository enables, and whether a merge queue manages its base branch.
+_Avoid_: merge permissions, merge rules
+
+**Merge preflight**:
+The check, before any PR in the **plan** is modified, that the **merge policy** allows the run's **merge method** for the repository and for every planned PR.
+_Avoid_: preflight check, merge validation
+
+**Merge guard**:
+A repeat of the **merge policy** check for one PR during its **processing**, so that a policy change made during the run stops it before it merges.
+_Avoid_: just-in-time guard, re-check
+
 **Admin merge**:
 A merge that uses admin privileges to bypass branch protection, including failed pre-merge checks.
 _Avoid_: force merge, override

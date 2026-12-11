@@ -17,6 +17,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/githubtest"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
@@ -59,10 +60,12 @@ func planOf(numbers ...int) planner.Plan {
 	return newTestPlan(prs...)
 }
 
-// testConfig polls every ten seconds and gives each wait ten minutes, with no grace periods. Tests
-// run on a testing/synctest bubble's virtual clock, so the durations cost no real time.
+// testConfig merges with a merge commit, polls every ten seconds and gives each wait ten minutes,
+// with no grace periods. Tests run on a testing/synctest bubble's virtual clock, so the durations
+// cost no real time.
 func testConfig() Config {
 	return Config{
+		MergeMethod:      merge.MustParseMethod("merge"),
 		PollInterval:     10 * time.Second,
 		CheckTimeout:     10 * time.Minute,
 		PostMergeDelay:   5 * time.Second,
@@ -105,6 +108,24 @@ func TestMergePolicyChanges(t *testing.T) {
 	}
 }
 
+func TestMergeGuardsRunForEveryPR(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(openPR(1), openPR(2))
+
+		if _, err := Run(t.Context(), fake, planOf(1, 2), testRepo, testConfig(), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		// Each PR, the first included, is checked before its branch is compared or updated, then
+		// again after its final comparison, just before approval.
+		want := "[check-merge-allowed #1 compare dependabot/pr-1 compare dependabot/pr-1 check-merge-allowed #1 approve #1 merge #1 " +
+			"check-merge-allowed #2 compare dependabot/pr-2 compare dependabot/pr-2 check-merge-allowed #2 approve #2 merge #2]"
+		if got := fmt.Sprint(fake.Calls(githubtest.OpCheckMergeAllowed, githubtest.OpCompare, githubtest.OpApprove, githubtest.OpMerge)); got != want {
+			t.Fatalf("calls = %s\nwant    %s", got, want)
+		}
+	})
+}
+
 func TestMergeMethodsPostMergeCI(t *testing.T) {
 	t.Parallel()
 	for _, method := range []string{"merge", "squash", "rebase"} {
@@ -114,17 +135,34 @@ func TestMergeMethodsPostMergeCI(t *testing.T) {
 				fake := newGitHub(openPR(1), openPR(2))
 				fake.AddRun("main", githubtest.Run{Name: "CI", Conclusion: "failure", HeadSHA: "old-pr-head"})
 				cfg := testConfig()
-				cfg.MergeMethod = method
+				cfg.MergeMethod = merge.MustParseMethod(method)
 				result, err := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, nil, nil)
 				var methods []string
-				for _, merge := range fake.Calls(githubtest.OpMerge) {
-					methods = append(methods, merge.Method)
+				for _, call := range fake.Calls(githubtest.OpMerge) {
+					methods = append(methods, call.Method.String())
 				}
 				if err != nil || len(result.Merged()) != 2 || strings.Join(methods, ",") != method+","+method {
 					t.Fatalf("%+v, %v, methods=%v", result, err, methods)
 				}
 			})
 		})
+	}
+}
+
+func TestRunNeedsAMergeMethod(t *testing.T) {
+	t.Parallel()
+	fake := newGitHub(openPR(1))
+	cfg := testConfig()
+	cfg.MergeMethod = merge.Method{}
+	result, err := Run(t.Context(), fake, planOf(1), testRepo, cfg, nil, nil)
+	if !errors.Is(err, merge.ErrNoMethod) {
+		t.Fatalf("Run error = %v, want %v", err, merge.ErrNoMethod)
+	}
+	if calls := fake.Calls(); len(calls) != 0 {
+		t.Fatalf("calls = %v, want none for the zero merge method", calls)
+	}
+	if result == nil || len(result.Processed) != 0 {
+		t.Fatalf("result = %+v, want an empty result", result)
 	}
 }
 
@@ -339,6 +377,35 @@ func TestRunPostMergeDelayHonorsContextCancellation(t *testing.T) {
 		}
 		if polls := fake.Calls(githubtest.OpListRuns); len(polls) != 0 {
 			t.Fatalf("list-runs calls = %v, want none before the delay ends", polls)
+		}
+	})
+}
+
+func TestRunCancelledWhileConfirmingAMergeRecordsItMerged(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(openPR(1), openPR(2))
+		// PR #1 merges at once; the view that confirms it, after the 5s post-merge delay, hangs.
+		fake.After(time.Second, func() { fake.Hang(githubtest.OpView) })
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		defer time.AfterFunc(30*time.Second, cancel).Stop()
+
+		start := time.Now()
+		result, err := Run(ctx, fake, planOf(1, 2), testRepo, testConfig(), testLogger(), nopProgress{})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error: got %v, want %v", err, context.Canceled)
+		}
+		if errors.Is(err, ErrExecutionFailed) {
+			t.Fatalf("error = %v, want the cancellation, not an execution failure", err)
+		}
+		if elapsed := time.Since(start); elapsed != 30*time.Second {
+			t.Fatalf("Run returned after %s, want 30s", elapsed)
+		}
+		if len(result.Processed) != 1 || result.Processed[0].Outcome != OutcomeMerged {
+			t.Fatalf("processed: got %+v, want PR #1 %s", result.Processed, OutcomeMerged)
 		}
 	})
 }

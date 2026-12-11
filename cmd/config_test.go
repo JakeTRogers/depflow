@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/depflow/internal/config"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestConfigCommands(t *testing.T) {
@@ -55,6 +56,46 @@ func TestConfigCommands(t *testing.T) {
 	}
 }
 
+func TestConfigShowPrintsTheMergeMethodByName(t *testing.T) {
+	t.Setenv("DEPFLOW_MERGE_METHOD", "rebase")
+	if err := os.Unsetenv("DEPFLOW_MERGE_METHOD"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := config.Update(path, func(document *config.Document) error {
+		return document.Set(repo.MustParse("acme/tool", repo.DefaultHost), config.MergeMethod, "rebase")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"config", "show"}, "merge-method: merge\n"},
+		{[]string{"config", "get", "merge-method", "--repo", "acme/tool"}, "rebase\n"},
+		{[]string{"config", "show", "--show-origin", "--repo", "acme/tool"}, `merge-method:
+    value: rebase
+    source: repository preference (github.com/acme/tool)
+path: ` + path + `
+scope: github.com/acme/tool
+`},
+		{[]string{"config", "show", "--show-origin", "--format", "json"}, `{
+  "merge-method": {
+    "value": "merge",
+    "source": "built-in default"
+  },
+  "path": "` + path + `",
+  "scope": "global"
+}
+`},
+	} {
+		run := runWithDeps(t, commandDeps{}, "", append([]string{"--config", path}, test.args...)...)
+		if run.err != nil || run.stdout != test.want {
+			t.Fatalf("%v: stdout = %q, err = %v; want %q", test.args, run.stdout, run.err, test.want)
+		}
+	}
+}
+
 func TestConfigCompletion(t *testing.T) {
 	t.Parallel()
 	for _, args := range [][]string{{"__complete", "config", "set", ""}, {"__complete", "config", "set", "merge-method", ""}} {
@@ -69,6 +110,15 @@ func TestConfigCompletion(t *testing.T) {
 		if !strings.Contains(out.String(), "merge") {
 			t.Fatalf("completion = %q", out.String())
 		}
+	}
+}
+
+func TestConfigCompletionDescribesEachMergeMethod(t *testing.T) {
+	t.Parallel()
+	run := runWithDeps(t, commandDeps{}, "", "__complete", "config", "set", "merge-method", "")
+	want := "merge\tCreate a merge commit\nsquash\tSquash and merge\nrebase\tRebase and merge\n:4\n"
+	if run.err != nil || run.stdout != want {
+		t.Fatalf("completion = %q, err = %v; want %q", run.stdout, run.err, want)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
@@ -16,7 +17,7 @@ func TestMergePullRequest(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.MergePullRequest(context.Background(), repo.Repository{}, 42, false, "merge", "")
+	err := client.MergePullRequest(context.Background(), repo.Repository{}, 42, false, merge.MustParseMethod("merge"), "")
 	if err != nil {
 		t.Fatalf("MergePullRequest() error = %v", err)
 	}
@@ -42,7 +43,7 @@ func TestMergePullRequestWithRepo(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.MergePullRequest(context.Background(), ownerRepo, 42, false, "merge", "")
+	err := client.MergePullRequest(context.Background(), ownerRepo, 42, false, merge.MustParseMethod("merge"), "")
 	if err != nil {
 		t.Fatalf("MergePullRequest() error = %v", err)
 	}
@@ -70,7 +71,7 @@ func TestMergePullRequestWithAdminAndRepo(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.MergePullRequest(context.Background(), ownerRepo, 42, true, "merge", "")
+	err := client.MergePullRequest(context.Background(), ownerRepo, 42, true, merge.MustParseMethod("merge"), "")
 	if err != nil {
 		t.Fatalf("MergePullRequest() error = %v", err)
 	}
@@ -98,7 +99,7 @@ func TestMergePullRequestWrapsErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{err: errors.New("boom")})
 
-	err := client.MergePullRequest(context.Background(), repo.Repository{}, 42, false, "merge", "")
+	err := client.MergePullRequest(context.Background(), repo.Repository{}, 42, false, merge.MustParseMethod("merge"), "")
 	if err == nil {
 		t.Fatal("MergePullRequest() error = nil, want non-nil")
 	}
@@ -113,7 +114,7 @@ func TestMergePullRequestMatchesHeadCommit(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.MergePullRequest(context.Background(), ownerRepo, 42, false, "squash", "abc123")
+	err := client.MergePullRequest(context.Background(), ownerRepo, 42, false, merge.MustParseMethod("squash"), "abc123")
 	if err != nil {
 		t.Fatalf("MergePullRequest() error = %v", err)
 	}

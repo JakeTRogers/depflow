@@ -10,10 +10,16 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/merge"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 var repository = repo.MustParse("owner/repo", repo.DefaultHost)
+
+var (
+	mergeMethod  = merge.MustParseMethod("merge")
+	squashMethod = merge.MustParseMethod("squash")
+)
 
 func TestViewPullRequestReportsDefaultsAndTimedChecks(t *testing.T) {
 	t.Parallel()
@@ -150,16 +156,16 @@ func TestMergeStartsPostMergeCIOnItsBase(t *testing.T) {
 		fake.AddRun("main", Run{Name: "Nightly", Event: "schedule", HeadSHA: "older", Conclusion: "success"})
 		fake.SetPostMergeCI("main", Run{Name: "CI", Conclusion: "failure", After: time.Minute}, Run{Name: "Docs"})
 
-		if err := fake.MergePullRequest(ctx, repository, 2, false, "merge", "stale-head"); err == nil {
+		if err := fake.MergePullRequest(ctx, repository, 2, false, mergeMethod, "stale-head"); err == nil {
 			t.Fatal("MergePullRequest() pinned to a stale head succeeded, want error")
 		}
 		if err := fake.ApprovePullRequest(ctx, repository, 1); err != nil {
 			t.Fatalf("ApprovePullRequest() error = %v", err)
 		}
-		if err := fake.MergePullRequest(ctx, repository, 1, true, "squash", "pr-1-head"); err != nil {
+		if err := fake.MergePullRequest(ctx, repository, 1, true, squashMethod, "pr-1-head"); err != nil {
 			t.Fatalf("MergePullRequest() error = %v", err)
 		}
-		if err := fake.MergePullRequest(ctx, repository, 1, false, "squash", ""); err == nil {
+		if err := fake.MergePullRequest(ctx, repository, 1, false, squashMethod, ""); err == nil {
 			t.Fatal("merging a merged PR succeeded, want error")
 		}
 
@@ -184,8 +190,8 @@ func TestMergeStartsPostMergeCIOnItsBase(t *testing.T) {
 		if got := fmt.Sprint(fake.Calls(OpApprove, OpMerge)); got != "[merge #2 approve #1 merge #1 merge #1]" {
 			t.Fatalf("approve and merge calls = %s", got)
 		}
-		if merge := fake.Calls(OpMerge)[1]; !merge.Admin || merge.Method != "squash" || merge.HeadSHA != "pr-1-head" {
-			t.Fatalf("merge call = %+v, want admin squash pinned to pr-1-head", merge)
+		if call := fake.Calls(OpMerge)[1]; !call.Admin || call.Method != squashMethod || call.HeadSHA != "pr-1-head" {
+			t.Fatalf("merge call = %+v, want admin squash pinned to pr-1-head", call)
 		}
 		if got := fmt.Sprint(fake.Calls(OpListRuns)); got != "[list-runs main list-runs main]" {
 			t.Fatalf("list calls = %s", got)
@@ -205,22 +211,22 @@ func TestFailuresAndMergePolicy(t *testing.T) {
 	disabled := errors.New("method disabled")
 	offline := errors.New("offline")
 
-	if err := fake.CheckMergeAllowed(ctx, repository, 42, "squash"); err != nil {
+	if err := fake.CheckMergeAllowed(ctx, repository, 42, squashMethod); err != nil {
 		t.Fatalf("CheckMergeAllowed() error = %v, want nil by default", err)
 	}
 	ghes := repo.MustParse("host.example/owner/repo", "")
 	caps, err := fake.ReadMergeCapabilities(ctx, ghes)
-	if want := (githubcli.MergeCapabilities{Repo: ghes, Methods: []string{"merge", "squash", "rebase"}}); err != nil || !reflect.DeepEqual(caps, want) {
+	if want := (githubcli.MergeCapabilities{Repo: ghes, Methods: merge.Methods()}); err != nil || !reflect.DeepEqual(caps, want) {
 		t.Fatalf("ReadMergeCapabilities() = %+v, %v; want %+v", caps, err, want)
 	}
 
 	fake.Fail(OpCheckMergeAllowed, 43, disabled)
 	fake.Fail(OpView, 0, offline)
-	fake.SetCapabilities(githubcli.MergeCapabilities{Repo: repository, Methods: []string{"squash"}})
-	if err := fake.CheckMergeAllowed(ctx, repository, 42, "merge"); err != nil {
+	fake.SetCapabilities(githubcli.MergeCapabilities{Repo: repository, Methods: []merge.Method{squashMethod}})
+	if err := fake.CheckMergeAllowed(ctx, repository, 42, mergeMethod); err != nil {
 		t.Fatalf("CheckMergeAllowed(#42) error = %v, want nil", err)
 	}
-	if err := fake.CheckMergeAllowed(ctx, repository, 43, "merge"); !errors.Is(err, disabled) {
+	if err := fake.CheckMergeAllowed(ctx, repository, 43, mergeMethod); !errors.Is(err, disabled) {
 		t.Fatalf("CheckMergeAllowed(#43) error = %v, want %v", err, disabled)
 	}
 	if _, err := fake.ViewPullRequest(ctx, repository, 42); !errors.Is(err, offline) {
@@ -241,7 +247,7 @@ func TestFailuresAndMergePolicy(t *testing.T) {
 	if got := fmt.Sprint(fake.Calls(OpCheckMergeAllowed, OpReadCapabilities)); got != "[check-merge-allowed #42 read-capabilities check-merge-allowed #42 check-merge-allowed #43 read-capabilities read-capabilities]" {
 		t.Fatalf("policy calls = %s", got)
 	}
-	if got := fake.Calls(OpCheckMergeAllowed)[1].Method; got != "merge" {
+	if got := fake.Calls(OpCheckMergeAllowed)[1].Method; got != mergeMethod {
 		t.Fatalf("policy call method = %q, want merge", got)
 	}
 }
@@ -309,7 +315,7 @@ func TestClosedPRIsNoLongerOpen(t *testing.T) {
 	if detail, err := fake.ViewPullRequest(ctx, repository, 7); err != nil || detail.State != "CLOSED" {
 		t.Fatalf("ViewPullRequest() = %+v, %v; want a closed PR", detail, err)
 	}
-	if err := fake.MergePullRequest(ctx, repository, 7, false, "merge", ""); err == nil {
+	if err := fake.MergePullRequest(ctx, repository, 7, false, mergeMethod, ""); err == nil {
 		t.Fatal("MergePullRequest() error = nil, want an error for a closed PR")
 	}
 }

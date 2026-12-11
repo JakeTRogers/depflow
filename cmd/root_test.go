@@ -717,8 +717,8 @@ func TestRepoHintOmittedForAuthFailures(t *testing.T) {
 	}
 }
 
-// cancellingResolver cancels the run while gh repo view runs. gh, killed by the cancellation,
-// reports only how it exited.
+// cancellingResolver cancels the run while gh repo view runs and fails with an error that does not
+// name the cancellation, so only the run's context says the run was cancelled.
 type cancellingResolver struct {
 	cancel context.CancelFunc
 }

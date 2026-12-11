@@ -32,18 +32,18 @@ func TestPreferencesRoundTrip(t *testing.T) {
 		t.Fatalf("wrong saved settings: %+v", document)
 	}
 	value, err := document.Resolve(tool, "", false)
-	if err != nil || value.Value != "rebase" || value.Source != "DEPFLOW_MERGE_METHOD" {
+	if err != nil || value.Method.String() != "rebase" || value.Source != "DEPFLOW_MERGE_METHOD" {
 		t.Fatalf("environment resolution = %+v, %v", value, err)
 	}
 	value, err = document.Resolve(tool, "squash", true)
-	if err != nil || value.Value != "squash" || value.Source != "--merge-method" {
+	if err != nil || value.Method.String() != "squash" || value.Source != "--merge-method" {
 		t.Fatalf("flag resolution = %+v, %v", value, err)
 	}
 	if err := os.Unsetenv("DEPFLOW_MERGE_METHOD"); err != nil {
 		t.Fatal(err)
 	}
 	value, err = document.Resolve(tool, "", false)
-	if err != nil || value.Value != "merge" || !strings.Contains(value.Source, "repository") {
+	if err != nil || value.Method.String() != "merge" || !strings.Contains(value.Source, "repository") {
 		t.Fatalf("repo resolution = %+v, %v", value, err)
 	}
 	if err := Update(path, func(document *Document) error { return document.Reset(tool, MergeMethod) }); err != nil {
@@ -54,7 +54,7 @@ func TestPreferencesRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	value, err = document.Resolve(tool, "", false)
-	if err != nil || value.Value != "squash" || value.Source != "global preference" {
+	if err != nil || value.Method.String() != "squash" || value.Source != "global preference" {
 		t.Fatalf("inheritance = %+v, %v", value, err)
 	}
 }
@@ -103,6 +103,34 @@ func TestInvalidDocuments(t *testing.T) {
 	}
 }
 
+func TestInvalidMergeMethodsNameTheirSource(t *testing.T) {
+	const want = `invalid merge method "nope" (want merge, squash, or rebase)`
+	for _, test := range []struct {
+		name, data, prefix string
+	}{
+		{"global preference", "merge-method: nope", "global preference: "},
+		{"repository preference", "repositories:\n  github.com/acme/tool:\n    merge-method: nope", "repository github.com/acme/tool: "},
+	} {
+		if _, err := Parse([]byte(test.data)); err == nil || err.Error() != test.prefix+want {
+			t.Fatalf("%s: Parse error = %v, want %q", test.name, err, test.prefix+want)
+		}
+	}
+	document := Document{Version: 1}
+	if err := document.Set(repo.Repository{}, MergeMethod, "nope"); err == nil || err.Error() != want {
+		t.Fatalf("Set error = %v, want %q", err, want)
+	}
+	if document.MergeMethod != nil {
+		t.Fatalf("Set saved the invalid method %q", *document.MergeMethod)
+	}
+	if _, err := document.Resolve(repo.Repository{}, "nope", true); err == nil || err.Error() != "--merge-method: "+want {
+		t.Fatalf("Resolve error = %v, want the --merge-method source", err)
+	}
+	t.Setenv("DEPFLOW_MERGE_METHOD", "nope")
+	if _, err := document.Resolve(repo.Repository{}, "", false); err == nil || err.Error() != "DEPFLOW_MERGE_METHOD: "+want {
+		t.Fatalf("Resolve error = %v, want the DEPFLOW_MERGE_METHOD source", err)
+	}
+}
+
 func TestUpdatePreservesOnFailure(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -142,7 +170,7 @@ func TestConfigValidationAndDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	value, err := document.Resolve(repo.Repository{}, "", false)
-	if err != nil || value.Value != "merge" || value.Source != "built-in default" {
+	if err != nil || value.Method.String() != "merge" || value.Source != "built-in default" {
 		t.Fatalf("%+v, %v", value, err)
 	}
 	if err := document.Set(repo.Repository{}, "bad", "merge"); err == nil {

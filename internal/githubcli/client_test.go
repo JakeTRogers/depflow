@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNewClient(t *testing.T) {
@@ -135,6 +136,61 @@ func TestGHExecutorRunNotFound(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "gh CLI not found on PATH") {
 		t.Fatalf("error = %q, want not-found context", err)
+	}
+}
+
+func TestGHExecutorRunReportsTheContextThatEndedARunningGH(t *testing.T) {
+	original := execCommandContext
+	execCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "sleep", "5")
+	}
+	defer func() {
+		execCommandContext = original
+	}()
+
+	// Each context ends 100ms in, long after gh has started, so the context kills a running gh.
+	tests := []struct {
+		name    string
+		context func(context.Context) (context.Context, context.CancelFunc)
+		want    error
+	}{
+		{
+			name: "cancelled",
+			context: func(parent context.Context) (context.Context, context.CancelFunc) {
+				ctx, cancel := context.WithCancel(parent)
+				time.AfterFunc(100*time.Millisecond, cancel)
+				return ctx, cancel
+			},
+			want: context.Canceled,
+		},
+		{
+			name: "deadline exceeded",
+			context: func(parent context.Context) (context.Context, context.CancelFunc) {
+				return context.WithTimeout(parent, 100*time.Millisecond)
+			},
+			want: context.DeadlineExceeded,
+		},
+	}
+
+	// The subtests run in sequence, not in parallel: they share the swapped execCommandContext.
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := test.context(t.Context())
+			start := time.Now()
+			_, err := ghExecutor{path: "/usr/bin/gh"}.Run(ctx, "pr", "list")
+			elapsed := time.Since(start)
+			cancel()
+
+			if !errors.Is(err, test.want) {
+				t.Fatalf("errors.Is(err, %v) = false, error = %v", test.want, err)
+			}
+			if !strings.HasSuffix(err.Error(), test.want.Error()) {
+				t.Fatalf("error = %q, want it to end in %q", err, test.want)
+			}
+			if elapsed >= time.Second {
+				t.Fatalf("Run() returned after %v, want it to return once the context ends", elapsed)
+			}
+		})
 	}
 }
 
