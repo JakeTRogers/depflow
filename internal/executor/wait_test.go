@@ -44,9 +44,18 @@ func waitOnChecks(ctx context.Context, fake *githubtest.GitHub, cfg Config) erro
 	return err
 }
 
-func waitOnBranchUpdate(ctx context.Context, fake *githubtest.GitHub, cfg Config) error {
-	return testRunner(fake, cfg, testLogger(), nopProgress{}).waitForBranchUpdate(ctx, "main", "feature", 1)
+// waitOnDependabotRebase requests a Dependabot rebase of PR #1, then waits for it.
+func waitOnDependabotRebase(ctx context.Context, fake *githubtest.GitHub, cfg Config) error {
+	id, err := fake.CommentOnPR(ctx, testRepo, 1, "@dependabot rebase")
+	if err != nil {
+		return err
+	}
+	return testRunner(fake, cfg, testLogger(), nopProgress{}).waitForDependabotRebase(ctx, "main", "feature", 1, id)
 }
+
+// acknowledgedOnly is Dependabot acknowledging a Dependabot rebase request at once, but not
+// rebasing the branch within a day.
+var acknowledgedOnly = githubtest.RebaseResponse{RebaseAfter: 24 * time.Hour}
 
 func waitOnPostMergeCI(ctx context.Context, fake *githubtest.GitHub, cfg Config) error {
 	return testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(ctx, "main", "abc123")
@@ -77,13 +86,13 @@ func pendingWaits() []pendingWait {
 			wait: waitOnChecks,
 		},
 		{
-			name:       "branch update",
+			name:       "Dependabot rebase",
 			op:         githubtest.OpCompare,
-			timeoutErr: ErrBranchUpdateTimeout,
+			timeoutErr: ErrDependabotRebaseTimeout,
 			newGitHub: func() *githubtest.GitHub {
-				return githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 1})
+				return githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 1, RebaseResponse: acknowledgedOnly})
 			},
-			wait: waitOnBranchUpdate,
+			wait: waitOnDependabotRebase,
 		},
 		{
 			name:       "post-merge CI still running",
@@ -110,7 +119,7 @@ func pendingWaits() []pendingWait {
 func TestWaitsTimeOutAtTheirConfiguredTimeout(t *testing.T) {
 	t.Parallel()
 
-	// The post-merge wait has its own timeout; the check and branch-update waits share CheckTimeout.
+	// The post-merge wait has its own timeout; the check and Dependabot rebase waits share CheckTimeout.
 	wantElapsed := map[githubtest.Op]time.Duration{
 		githubtest.OpView:     95 * time.Second,
 		githubtest.OpCompare:  95 * time.Second,
@@ -118,11 +127,6 @@ func TestWaitsTimeOutAtTheirConfiguredTimeout(t *testing.T) {
 	}
 	for _, w := range pendingWaits() {
 		for _, hang := range []bool{false, true} {
-			// A listing that hangs never sees the running post-merge CI, so that wait ends as if no
-			// run started; the required case covers a hanging listing.
-			if hang && w.name == "post-merge CI still running" {
-				continue
-			}
 			name := w.name + " while polling"
 			if hang {
 				name = w.name + " during a call"
@@ -133,7 +137,9 @@ func TestWaitsTimeOutAtTheirConfiguredTimeout(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					fake := w.newGitHub()
 					if hang {
-						fake.Hang(w.op)
+						// The second call hangs, once the first has seen Dependabot's acknowledgement or
+						// the running post-merge CI.
+						fake.After(5*time.Second, func() { fake.Hang(w.op) })
 					}
 					cfg := testConfig()
 					cfg.CheckTimeout = 95 * time.Second
@@ -152,7 +158,7 @@ func TestWaitsTimeOutAtTheirConfiguredTimeout(t *testing.T) {
 					// Polling every 10s, the wait calls at 0s, 10s, 20s and so on until it times out.
 					wantCalls := int(wantElapsed[w.op]/(10*time.Second)) + 1
 					if hang {
-						wantCalls = 1
+						wantCalls = 2
 					}
 					if calls := fake.Calls(w.op); len(calls) != wantCalls {
 						t.Fatalf("%s calls = %d, want %d", w.op, len(calls), wantCalls)
@@ -222,14 +228,12 @@ func TestWaitsPollEveryPollInterval(t *testing.T) {
 			wait: waitOnChecks,
 		},
 		{
-			name: "branch update",
+			name: "Dependabot rebase",
 			op:   githubtest.OpCompare,
 			newGitHub: func() *githubtest.GitHub {
-				fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 1})
-				fake.After(35*time.Second, func() { fake.DependabotRebase(1) })
-				return fake
+				return githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 1, RebaseResponse: githubtest.RebaseResponse{RebaseAfter: 35 * time.Second}})
 			},
-			wait: waitOnBranchUpdate,
+			wait: waitOnDependabotRebase,
 		},
 		{
 			name: "post-merge CI",
@@ -719,14 +723,15 @@ func TestWaitForPostMergeCIShowChecksSanitizesRunNames(t *testing.T) {
 	})
 }
 
-func TestWaitForBranchUpdateAlreadyUpToDate(t *testing.T) {
+func TestWaitForDependabotRebaseAlreadyUpToDate(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
-		fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature"})
+		// The branch is up to date without Dependabot acknowledging the request.
+		fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", RebaseResponse: githubtest.RebaseResponse{Ignored: true}})
 
 		start := time.Now()
-		if err := testRunner(fake, testConfig(), testLogger(), nopProgress{}).waitForBranchUpdate(t.Context(), "main", "feature", 1); err != nil {
+		if err := waitOnDependabotRebase(t.Context(), fake, testConfig()); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if elapsed := time.Since(start); elapsed != 0 {
@@ -734,6 +739,93 @@ func TestWaitForBranchUpdateAlreadyUpToDate(t *testing.T) {
 		}
 		if compares := fake.Calls(githubtest.OpCompare); len(compares) != 1 {
 			t.Fatalf("compare calls = %v, want one", compares)
+		}
+		if reads := fake.Calls(githubtest.OpListReactions); len(reads) != 0 {
+			t.Fatalf("reaction reads = %v, want none", reads)
+		}
+	})
+}
+
+func TestWaitForDependabotRebaseStopsOnAFailedReactionsRead(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		readErr := errors.New("HTTP 502")
+		fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 1, RebaseResponse: acknowledgedOnly})
+		fake.Fail(githubtest.OpListReactions, 0, readErr)
+
+		err := waitOnDependabotRebase(t.Context(), fake, testConfig())
+		if !errors.Is(err, readErr) || err.Error() != "reading reactions to the Dependabot rebase request on PR #1: HTTP 502" {
+			t.Fatalf("error = %v, want the failed read", err)
+		}
+	})
+}
+
+func TestWaitForDependabotRebaseCutsOffACallStalledBeforeTheAcknowledgement(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		op   githubtest.Op
+		want string
+	}{
+		{op: githubtest.OpCompare, want: "polling branch status on PR #1: context deadline exceeded"},
+		{op: githubtest.OpListReactions, want: "reading reactions to the Dependabot rebase request on PR #1: context deadline exceeded"},
+	}
+	for _, tc := range tests {
+		t.Run(string(tc.op), func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 1, RebaseResponse: githubtest.RebaseResponse{Ignored: true}})
+				fake.After(5*time.Second, func() { fake.Hang(tc.op) })
+				cfg := testConfig()
+				cfg.RebaseAcknowledgementGrace = time.Minute
+
+				start := time.Now()
+				err := waitOnDependabotRebase(t.Context(), fake, cfg)
+				elapsed := time.Since(start)
+
+				// The stalled call leaves unknown whether Dependabot ignored the request, so it is a
+				// failed call, which --skip-failed does not set aside.
+				if err == nil || err.Error() != tc.want || isPRLocalFailure(err) {
+					t.Fatalf("error = %v, want the failed call %q", err, tc.want)
+				}
+				// The minute of grace, then the 30s a call may run past it.
+				if elapsed != 90*time.Second {
+					t.Fatalf("returned after %s, want 1m30s", elapsed)
+				}
+			})
+		})
+	}
+}
+
+func TestWaitForDependabotRebaseReportsProgress(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 3, RebaseResponse: githubtest.RebaseResponse{RebaseAfter: 15 * time.Second}})
+		cfg := testConfig()
+		cfg.ShowChecks = true
+		cfg.ShowTiming = true
+		spy := &spyProgress{}
+
+		id, err := fake.CommentOnPR(t.Context(), testRepo, 1, "@dependabot rebase")
+		if err != nil {
+			t.Fatalf("CommentOnPR() error = %v", err)
+		}
+		if err := testRunner(fake, cfg, testLogger(), spy).waitForDependabotRebase(t.Context(), "main", "feature", 1, id); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		spy.mu.Lock()
+		defer spy.mu.Unlock()
+		want := []string{
+			"Waiting for Dependabot rebase on PR #1 [0s elapsed]",
+			"Waiting for Dependabot rebase on PR #1 [0s elapsed] — behind by 3 commit(s)",
+			"Waiting for Dependabot rebase on PR #1 [10s elapsed] — behind by 3 commit(s)",
+		}
+		if !reflect.DeepEqual(spy.statuses, want) {
+			t.Fatalf("statuses = %q, want %q", spy.statuses, want)
 		}
 	})
 }

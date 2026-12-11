@@ -43,6 +43,15 @@ func openPR(number int) githubtest.PR {
 	return githubtest.PR{Number: number, Checks: passing}
 }
 
+// behindPR is PR number, open and mergeable with passing checks, but one commit behind its base,
+// where Dependabot answers a Dependabot rebase request as response describes.
+func behindPR(number int, response githubtest.RebaseResponse) githubtest.PR {
+	pr := openPR(number)
+	pr.BehindBy = 1
+	pr.RebaseResponse = response
+	return pr
+}
+
 func newTestPlan(prs ...dependabot.PR) planner.Plan {
 	items := make([]planner.PlannedPR, len(prs))
 	for i, pr := range prs {
@@ -247,7 +256,7 @@ func TestRun(t *testing.T) {
 			wantCalls:       "[]",
 		},
 		{
-			name: "branch still behind after update stops execution",
+			name: "branch behind base just before merge stops execution",
 			prs:  []githubtest.PR{slowChecks},
 			// The base moves on while the PR's checks are still running.
 			setup:           func(fake *githubtest.GitHub) { fake.After(time.Millisecond, func() { fake.AdvanceBase("main") }) },
@@ -343,6 +352,154 @@ func TestRun(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestRunGivesDependabotOneGracePeriodToAcknowledgeARebaseRequest(t *testing.T) {
+	t.Parallel()
+
+	// Each case gives Dependabot one minute to acknowledge the request and ten for the rebase.
+	tests := []struct {
+		name         string
+		pollInterval time.Duration
+		response     githubtest.RebaseResponse
+		// wantErr is what PR #1 fails with, or nil when it merges.
+		wantErr error
+		// wantElapsed is when PR #1 fails, or merges once its branch is up to date.
+		wantElapsed time.Duration
+		// wantReads is how many times the request's reactions are read.
+		wantReads int
+	}{
+		{
+			name:     "acknowledged as the grace period ends",
+			response: githubtest.RebaseResponse{AckAfter: time.Minute, RebaseAfter: 2 * time.Minute},
+			// Reactions are read at 0s, 10s, ... 60s, when the acknowledgement shows.
+			wantElapsed: 2 * time.Minute,
+			wantReads:   7,
+		},
+		{
+			name:        "acknowledged after the grace period",
+			response:    githubtest.RebaseResponse{AckAfter: 61 * time.Second, RebaseAfter: 2 * time.Minute},
+			wantErr:     ErrDependabotRebaseIgnored,
+			wantElapsed: time.Minute,
+			wantReads:   7,
+		},
+		{
+			name:        "ignored",
+			response:    githubtest.RebaseResponse{Ignored: true},
+			wantErr:     ErrDependabotRebaseIgnored,
+			wantElapsed: time.Minute,
+			wantReads:   7,
+		},
+		{
+			name:         "ignored while polling less often than the grace period",
+			pollInterval: 45 * time.Second,
+			response:     githubtest.RebaseResponse{Ignored: true},
+			wantErr:      ErrDependabotRebaseIgnored,
+			// Reactions are read at 0s, 45s and, when the grace period ends, 60s.
+			wantElapsed: time.Minute,
+			wantReads:   3,
+		},
+		{
+			name:        "acknowledged but still behind at the check timeout",
+			response:    githubtest.RebaseResponse{RebaseAfter: time.Hour},
+			wantErr:     ErrDependabotRebaseTimeout,
+			wantElapsed: 10 * time.Minute,
+			wantReads:   1,
+		},
+		{
+			name:     "rebased before any acknowledgement",
+			response: githubtest.RebaseResponse{AckAfter: time.Hour, RebaseAfter: 25 * time.Second},
+			// The branch is up to date when compared at 30s, so reactions are no longer read.
+			wantElapsed: 30 * time.Second,
+			wantReads:   3,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				fake := newGitHub(behindPR(1, tc.response))
+				cfg := testConfig()
+				cfg.RebaseAcknowledgementGrace = time.Minute
+				if tc.pollInterval != 0 {
+					cfg.PollInterval = tc.pollInterval
+				}
+
+				result, err := Run(t.Context(), fake, planOf(1), testRepo, cfg, testLogger(), nopProgress{})
+
+				if len(result.Processed) != 1 {
+					t.Fatalf("processed = %+v, want PR #1", result.Processed)
+				}
+				pr := result.Processed[0]
+				if got := pr.Duration; got != tc.wantElapsed {
+					t.Errorf("PR #1 took %s, want %s", got, tc.wantElapsed)
+				}
+				if reads := fake.Calls(githubtest.OpListReactions); len(reads) != tc.wantReads {
+					t.Errorf("reaction reads = %d, want %d", len(reads), tc.wantReads)
+				}
+				if tc.wantErr == nil {
+					if err != nil || pr.Outcome != OutcomeMerged {
+						t.Fatalf("Run() error = %v, outcome = %s; want PR #1 merged", err, pr.Outcome)
+					}
+					return
+				}
+				if pr.Outcome != OutcomeFailed || !errors.Is(pr.Error, tc.wantErr) || !errors.Is(err, tc.wantErr) {
+					t.Fatalf("outcome = %s, PR error = %v, Run() error = %v; want PR #1 failed with %v", pr.Outcome, pr.Error, err, tc.wantErr)
+				}
+				if got := approvalsAndMerges(fake); got != "[]" {
+					t.Fatalf("approve and merge calls = %s, want none", got)
+				}
+			})
+		})
+	}
+}
+
+func TestRunNamesThePROnceWhenADependabotRebaseFails(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		response githubtest.RebaseResponse
+		want     string
+	}{
+		{response: githubtest.RebaseResponse{Ignored: true}, want: "PR #1: Dependabot ignored the Dependabot rebase request"},
+		{response: githubtest.RebaseResponse{RebaseAfter: time.Hour}, want: "PR #1: Dependabot rebase timeout exceeded"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.want, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				result, err := Run(t.Context(), newGitHub(behindPR(1, tc.response)), planOf(1), testRepo, testConfig(), testLogger(), nopProgress{})
+				if err == nil || err.Error() != tc.want {
+					t.Fatalf("Run() error = %v, want %q", err, tc.want)
+				}
+				if failed := result.Failed(); failed == nil || failed.Error.Error() != tc.want {
+					t.Fatalf("Failed() = %+v, want PR #1 failed with %q", failed, tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestRunCountsOnlyDependabotsThumbsUpAsAcknowledgement(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(behindPR(1, githubtest.RebaseResponse{Ignored: true}))
+		// The request is comment 1. Someone else approves of it, and Dependabot only looks at it.
+		fake.After(time.Second, func() {
+			fake.React(1, "octocat", "+1")
+			fake.React(1, "dependabot[bot]", "eyes")
+		})
+		cfg := testConfig()
+		cfg.RebaseAcknowledgementGrace = time.Minute
+
+		result, err := Run(t.Context(), fake, planOf(1), testRepo, cfg, testLogger(), nopProgress{})
+		if !errors.Is(err, ErrDependabotRebaseIgnored) || result.Processed[0].Duration != time.Minute {
+			t.Fatalf("Run() error = %v after %s, want %v after 1m", err, result.Processed[0].Duration, ErrDependabotRebaseIgnored)
+		}
+	})
 }
 
 func TestRunPostMergeDelayHonorsContextCancellation(t *testing.T) {
@@ -676,12 +833,18 @@ func TestRunSkipFailedSetsAsidePRLocalFailures(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		conflicting := openPR(3)
 		conflicting.Mergeable = "CONFLICTING"
-		fake := newGitHub(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}}}, openPR(2), conflicting)
+		fake := newGitHub(
+			githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}}},
+			openPR(2),
+			conflicting,
+			behindPR(4, githubtest.RebaseResponse{Ignored: true}),
+			behindPR(5, githubtest.RebaseResponse{RebaseAfter: time.Hour}),
+		)
 		cfg := testConfig()
 		cfg.SkipFailed = true
 
-		result, err := Run(t.Context(), fake, planOf(1, 2, 3), testRepo, cfg, nil, nil)
-		if !errors.Is(err, ErrExecutionFailed) || !strings.Contains(err.Error(), "2 PR(s) set aside after failing: #1, #3") {
+		result, err := Run(t.Context(), fake, planOf(1, 2, 3, 4, 5), testRepo, cfg, nil, nil)
+		if !errors.Is(err, ErrExecutionFailed) || !strings.Contains(err.Error(), "4 PR(s) set aside after failing: #1, #3, #4, #5") {
 			t.Fatalf("error = %v, want set-aside summary", err)
 		}
 		if merges := fmt.Sprint(fake.Calls(githubtest.OpMerge)); merges != "[merge #2]" {
@@ -691,11 +854,13 @@ func TestRunSkipFailedSetsAsidePRLocalFailures(t *testing.T) {
 		for _, pr := range result.FailedPRs() {
 			failed = append(failed, pr.Item.PR.Number)
 		}
-		if fmt.Sprint(failed) != "[1 3]" || len(result.Merged()) != 1 {
-			t.Fatalf("failed = %v, merged = %d; want [1 3] and 1", failed, len(result.Merged()))
+		if fmt.Sprint(failed) != "[1 3 4 5]" || len(result.Merged()) != 1 {
+			t.Fatalf("failed = %v, merged = %d; want [1 3 4 5] and 1", failed, len(result.Merged()))
 		}
-		if !errors.Is(result.FailedPRs()[0].Error, ErrCheckFailed) || !errors.Is(result.FailedPRs()[1].Error, ErrMergeConflict) {
-			t.Fatalf("failure errors = %v, %v", result.FailedPRs()[0].Error, result.FailedPRs()[1].Error)
+		for i, want := range []error{ErrCheckFailed, ErrMergeConflict, ErrDependabotRebaseIgnored, ErrDependabotRebaseTimeout} {
+			if got := result.FailedPRs()[i].Error; !errors.Is(got, want) {
+				t.Errorf("failure %d error = %v, want %v", i, got, want)
+			}
 		}
 	})
 }

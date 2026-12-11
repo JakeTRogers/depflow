@@ -107,10 +107,10 @@ func TestBranchesFallBehindAndRebaseOnRequest(t *testing.T) {
 		}
 
 		time.Sleep(time.Minute)
-		if err := fake.CommentOnPR(ctx, repository, 1, "thanks"); err != nil || behind(1, "main") != 3 {
+		if _, err := fake.CommentOnPR(ctx, repository, 1, "thanks"); err != nil || behind(1, "main") != 3 {
 			t.Fatalf("an ordinary comment rebased the PR: err = %v", err)
 		}
-		if err := fake.CommentOnPR(ctx, repository, 1, "@dependabot rebase"); err != nil {
+		if _, err := fake.CommentOnPR(ctx, repository, 1, "@dependabot rebase"); err != nil {
 			t.Fatalf("CommentOnPR() error = %v", err)
 		}
 		detail, _ := fake.ViewPullRequest(ctx, repository, 1)
@@ -132,6 +132,137 @@ func TestBranchesFallBehindAndRebaseOnRequest(t *testing.T) {
 			t.Fatalf("first compare call = %+v", got)
 		}
 	})
+}
+
+func TestDependabotAnswersARebaseRequest(t *testing.T) {
+	t.Parallel()
+
+	// never is when something that never happens shows.
+	const never = time.Duration(-1)
+	acknowledgement := []githubcli.Reaction{{Content: "+1", User: "dependabot[bot]"}}
+	tests := []struct {
+		name     string
+		response RebaseResponse
+		// wantAckAt and wantRebaseAt are when the acknowledgement and the rebase first show.
+		wantAckAt    time.Duration
+		wantRebaseAt time.Duration
+	}{
+		{name: "at once"},
+		{name: "after delays", response: RebaseResponse{AckAfter: 3 * time.Second, RebaseAfter: 50 * time.Second}, wantAckAt: 3 * time.Second, wantRebaseAt: 50 * time.Second},
+		{name: "ignored", response: RebaseResponse{Ignored: true, AckAfter: time.Second, RebaseAfter: time.Second}, wantAckAt: never, wantRebaseAt: never},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx := t.Context()
+				fake := New()
+				fake.AddPR(PR{Number: 1, BehindBy: 2, RebaseResponse: tc.response})
+				fake.AddPR(PR{Number: 2, BehindBy: 2})
+
+				// An ordinary comment gets no answer.
+				if id, err := fake.CommentOnPR(ctx, repository, 2, "thanks"); err != nil || id != 1 {
+					t.Fatalf("CommentOnPR() = %d, %v; want comment 1", id, err)
+				}
+				id, err := fake.CommentOnPR(ctx, repository, 1, "@dependabot rebase")
+				if err != nil || id != 2 {
+					t.Fatalf("CommentOnPR() = %d, %v; want comment 2", id, err)
+				}
+
+				// Look every second for an hour.
+				ackAt, rebaseAt := never, never
+				for elapsed := time.Duration(0); elapsed <= time.Hour; elapsed += time.Second {
+					reactions, err := fake.ListCommentReactions(ctx, repository, id)
+					switch {
+					case err != nil:
+						t.Fatalf("ListCommentReactions() error = %v", err)
+					case ackAt == never && reflect.DeepEqual(reactions, acknowledgement):
+						ackAt = elapsed
+					case ackAt == never && len(reactions) != 0:
+						t.Fatalf("reactions = %+v, want none or %+v", reactions, acknowledgement)
+					}
+					comparison, err := fake.CompareBranches(ctx, repository, "main", "dependabot/pr-1")
+					if err != nil {
+						t.Fatalf("CompareBranches() error = %v", err)
+					}
+					if rebaseAt == never && comparison.BehindBy == 0 {
+						rebaseAt = elapsed
+					}
+					time.Sleep(time.Second)
+				}
+				if ackAt != tc.wantAckAt || rebaseAt != tc.wantRebaseAt {
+					t.Fatalf("acknowledged at %s, rebased at %s; want %s and %s", ackAt, rebaseAt, tc.wantAckAt, tc.wantRebaseAt)
+				}
+				if reactions, err := fake.ListCommentReactions(ctx, repository, 1); err != nil || len(reactions) != 0 {
+					t.Fatalf("reactions to the ordinary comment = %+v, %v; want none", reactions, err)
+				}
+				if comparison, _ := fake.CompareBranches(ctx, repository, "main", "dependabot/pr-2"); comparison.BehindBy != 2 {
+					t.Fatalf("PR #2 behind by %d after an ordinary comment, want 2", comparison.BehindBy)
+				}
+			})
+		})
+	}
+}
+
+func TestDependabotLeavesAClosedPRAlone(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		fake := New()
+		fake.AddPR(PR{Number: 1, BehindBy: 2, RebaseResponse: RebaseResponse{AckAfter: time.Second, RebaseAfter: time.Minute}})
+		id, err := fake.CommentOnPR(ctx, repository, 1, "@dependabot rebase")
+		if err != nil {
+			t.Fatalf("CommentOnPR() error = %v", err)
+		}
+		fake.Close(1)
+
+		time.Sleep(time.Hour)
+		if reactions, err := fake.ListCommentReactions(ctx, repository, id); err != nil || len(reactions) != 1 {
+			t.Fatalf("ListCommentReactions() = %+v, %v; want the acknowledgement", reactions, err)
+		}
+		if detail, _ := fake.ViewPullRequest(ctx, repository, 1); detail.HeadRefOid != "pr-1-head" {
+			t.Fatalf("closed PR head = %s, want it left alone", detail.HeadRefOid)
+		}
+	})
+}
+
+func TestReactionsToComments(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	fake := New()
+	fake.AddPR(PR{Number: 1, RebaseResponse: RebaseResponse{Ignored: true}})
+	id, err := fake.CommentOnPR(ctx, repository, 1, "@dependabot rebase")
+	if err != nil {
+		t.Fatalf("CommentOnPR() error = %v", err)
+	}
+	fake.React(id, "octocat", "+1")
+	fake.React(id, "dependabot[bot]", "eyes")
+
+	want := []githubcli.Reaction{{Content: "+1", User: "octocat"}, {Content: "eyes", User: "dependabot[bot]"}}
+	if reactions, err := fake.ListCommentReactions(ctx, repository, id); err != nil || !reflect.DeepEqual(reactions, want) {
+		t.Fatalf("ListCommentReactions() = %+v, %v; want %+v", reactions, err, want)
+	}
+	if _, err := fake.ListCommentReactions(ctx, repository, id+1); err == nil {
+		t.Fatal("ListCommentReactions() of an unknown comment succeeded, want error")
+	}
+	wantCalls := []Call{
+		{Op: OpComment, Repo: repository, Number: 1, Body: "@dependabot rebase"},
+		{Op: OpListReactions, Repo: repository, CommentID: id},
+		{Op: OpListReactions, Repo: repository, CommentID: id + 1},
+	}
+	if got := fake.Calls(OpComment, OpListReactions); !reflect.DeepEqual(got, wantCalls) {
+		t.Fatalf("Calls() = %+v, want %+v", got, wantCalls)
+	}
+
+	defer func() {
+		if recover() == nil {
+			t.Fatal("React() to an unknown comment did not panic")
+		}
+	}()
+	fake.React(id+1, "octocat", "+1")
 }
 
 func TestUnknownPRPanicsInSetup(t *testing.T) {
@@ -277,7 +408,7 @@ func TestAfterChangesStateBeforeTheFirstCallDue(t *testing.T) {
 		fake.AddPR(PR{Number: 1, Checks: []Check{{Name: "ci", Conclusion: "success"}}})
 		fake.After(2*time.Second, func() { fake.Push(1, "second", nil) })
 		fake.After(time.Second, func() {
-			if err := fake.CommentOnPR(ctx, repository, 1, "@dependabot rebase"); err != nil {
+			if _, err := fake.CommentOnPR(ctx, repository, 1, "@dependabot rebase"); err != nil {
 				t.Errorf("CommentOnPR() inside After error = %v", err)
 			}
 		})
