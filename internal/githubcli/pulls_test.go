@@ -6,7 +6,15 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
+
+// ownerRepo is a bare OWNER/REPO on github.com, so every gh call names its host.
+var ownerRepo = repo.MustParse("owner/repo", repo.DefaultHost)
+
+// acmeTool is an enterprise repository.
+var acmeTool = repo.MustParse("git.example.com/acme/tool", "")
 
 type stubExecutor struct {
 	output []byte
@@ -40,7 +48,7 @@ func TestListOpenPullRequests(t *testing.T) {
 	]`)}
 	client := newClient(executor)
 
-	pullRequests, err := client.ListOpenPullRequests(context.Background(), "owner/repo", 50)
+	pullRequests, err := client.ListOpenPullRequests(context.Background(), ownerRepo, 50)
 	if err != nil {
 		t.Fatalf("ListOpenPullRequests() error = %v", err)
 	}
@@ -65,7 +73,7 @@ func TestListOpenPullRequests(t *testing.T) {
 		"--json",
 		"number,title,body,url,isDraft,author,labels,headRefName,baseRefName",
 		"--repo",
-		"owner/repo",
+		"github.com/owner/repo",
 	}
 	if len(executor.calls) != 1 {
 		t.Fatalf("len(calls) = %d, want 1", len(executor.calls))
@@ -80,7 +88,7 @@ func TestListOpenPullRequestsWrapsExecutionErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{err: errors.New("boom")})
 
-	_, err := client.ListOpenPullRequests(context.Background(), "", 10)
+	_, err := client.ListOpenPullRequests(context.Background(), repo.Repository{}, 10)
 	if err == nil {
 		t.Fatal("ListOpenPullRequests() error = nil, want non-nil")
 	}
@@ -97,7 +105,7 @@ func TestListOpenPullRequestsWrapsJSONErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{output: []byte(`{`)})
 
-	_, err := client.ListOpenPullRequests(context.Background(), "", 10)
+	_, err := client.ListOpenPullRequests(context.Background(), repo.Repository{}, 10)
 	if err == nil {
 		t.Fatal("ListOpenPullRequests() error = nil, want non-nil")
 	}

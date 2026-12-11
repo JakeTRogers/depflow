@@ -9,6 +9,7 @@ import (
 
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 type fakeRepoResolver struct {
@@ -17,13 +18,15 @@ type fakeRepoResolver struct {
 	calls int
 }
 
-func (f *fakeRepoResolver) ResolveRepo(_ context.Context) (string, error) {
+// ResolveRepo returns repo on github.com unless it names a host, as gh reports a host-qualified
+// repository.
+func (f *fakeRepoResolver) ResolveRepo(_ context.Context) (repo.Repository, error) {
 	f.calls++
 	if f.err != nil {
-		return "", f.err
+		return repo.Repository{}, f.err
 	}
 
-	return f.repo, nil
+	return repo.Parse(f.repo, repo.DefaultHost)
 }
 
 type fakeExecuteOperator struct {
@@ -41,8 +44,8 @@ type fakeExecuteOperator struct {
 	runResults     map[string][][]githubcli.WorkflowRun
 }
 
-func (f *fakeExecuteOperator) ViewPullRequest(_ context.Context, repo string, number int) (githubcli.PRDetail, error) {
-	f.viewedRepos = append(f.viewedRepos, repo)
+func (f *fakeExecuteOperator) ViewPullRequest(_ context.Context, repository repo.Repository, number int) (githubcli.PRDetail, error) {
+	f.viewedRepos = append(f.viewedRepos, repository.String())
 	if len(f.viewResults) > 0 {
 		result := f.viewResults[0]
 		f.viewResults = f.viewResults[1:]
@@ -63,34 +66,34 @@ func (f *fakeExecuteOperator) ViewPullRequest(_ context.Context, repo string, nu
 	}, nil
 }
 
-func (f *fakeExecuteOperator) MergePullRequest(_ context.Context, repo string, _ int, admin bool, method, _ string) error {
+func (f *fakeExecuteOperator) MergePullRequest(_ context.Context, repository repo.Repository, _ int, admin bool, method, _ string) error {
 	f.mergedMethods = append(f.mergedMethods, method)
-	f.mergedRepos = append(f.mergedRepos, repo)
+	f.mergedRepos = append(f.mergedRepos, repository.String())
 	f.mergedAdmins = append(f.mergedAdmins, admin)
 	return nil
 }
 
-func (f *fakeExecuteOperator) ReadMergeCapabilities(_ context.Context, repo string) (githubcli.MergeCapabilities, error) {
+func (f *fakeExecuteOperator) ReadMergeCapabilities(_ context.Context, repository repo.Repository) (githubcli.MergeCapabilities, error) {
 	if f.capabilities != nil {
 		return *f.capabilities, f.capabilityErr
 	}
-	return githubcli.MergeCapabilities{Repo: repo, Methods: []string{"merge", "squash", "rebase"}}, f.capabilityErr
+	return githubcli.MergeCapabilities{Repo: repository, Methods: []string{"merge", "squash", "rebase"}}, f.capabilityErr
 }
 
-func (f *fakeExecuteOperator) CheckMergeAllowed(context.Context, string, int, string) error {
+func (f *fakeExecuteOperator) CheckMergeAllowed(context.Context, repo.Repository, int, string) error {
 	return f.policyErr
 }
 
-func (f *fakeExecuteOperator) ApprovePullRequest(_ context.Context, repo string, _ int) error {
-	f.approvedRepos = append(f.approvedRepos, repo)
+func (f *fakeExecuteOperator) ApprovePullRequest(_ context.Context, repository repo.Repository, _ int) error {
+	f.approvedRepos = append(f.approvedRepos, repository.String())
 	return nil
 }
 
-func (f *fakeExecuteOperator) CommentOnPR(context.Context, string, int, string) error {
+func (f *fakeExecuteOperator) CommentOnPR(context.Context, repo.Repository, int, string) error {
 	return nil
 }
 
-func (f *fakeExecuteOperator) ListWorkflowRuns(_ context.Context, _ string, branch string) ([]githubcli.WorkflowRun, error) {
+func (f *fakeExecuteOperator) ListWorkflowRuns(_ context.Context, _ repo.Repository, branch string) ([]githubcli.WorkflowRun, error) {
 	if len(f.runResults) == 0 {
 		return nil, nil
 	}
@@ -103,8 +106,8 @@ func (f *fakeExecuteOperator) ListWorkflowRuns(_ context.Context, _ string, bran
 	return result, nil
 }
 
-func (f *fakeExecuteOperator) CompareBranches(_ context.Context, repo string, _, _ string) (githubcli.BranchComparison, error) {
-	f.comparedRepos = append(f.comparedRepos, repo)
+func (f *fakeExecuteOperator) CompareBranches(_ context.Context, repository repo.Repository, _, _ string) (githubcli.BranchComparison, error) {
+	f.comparedRepos = append(f.comparedRepos, repository.String())
 	if len(f.compareResults) > 0 {
 		result := f.compareResults[0]
 		f.compareResults = f.compareResults[1:]
@@ -145,10 +148,10 @@ func TestExecuteCommandResolvesRepoBeforeExecutorRun(t *testing.T) {
 	if resolver.calls != 1 {
 		t.Fatalf("ResolveRepo() calls = %d, want 1", resolver.calls)
 	}
-	assertAllReposEqual(t, operator.viewedRepos, "owner/repo")
-	assertAllReposEqual(t, operator.comparedRepos, "owner/repo")
-	assertAllReposEqual(t, operator.approvedRepos, "owner/repo")
-	assertAllReposEqual(t, operator.mergedRepos, "owner/repo")
+	assertAllReposEqual(t, operator.viewedRepos, "github.com/owner/repo")
+	assertAllReposEqual(t, operator.comparedRepos, "github.com/owner/repo")
+	assertAllReposEqual(t, operator.approvedRepos, "github.com/owner/repo")
+	assertAllReposEqual(t, operator.mergedRepos, "github.com/owner/repo")
 }
 
 func TestExecuteCommandFailsWhenRepoCannotBeResolved(t *testing.T) {
@@ -753,7 +756,7 @@ func assertAllReposEqual(t *testing.T, got []string, want string) {
 
 	for _, repo := range got {
 		if repo != want {
-			t.Fatalf("repo = %q, want %q across all executor calls (%v)", repo, want, got)
+			t.Fatalf("repo = %q, want %q across all calls (%v)", repo, want, got)
 		}
 	}
 }

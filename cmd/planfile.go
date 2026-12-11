@@ -5,13 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 )
 
@@ -116,9 +116,11 @@ type planFileResolution struct {
 
 // resolvePlanFile turns the pick lines of file into an ordered plan. Only open Dependabot PRs
 // from prs can be picked, so a stale or hand-edited file can never cause an unexpected merge.
-func resolvePlanFile(file planfile.File, repo string, prs []dependabot.PR) (planFileResolution, error) {
-	if !sameRepo(file.Repo, repo) {
-		return planFileResolution{}, fmt.Errorf("plan file is for %s but the target repository is %s; rerun with --repo %s or regenerate the plan", file.Repo, repo, file.Repo)
+// The file must be for repository; a repo line without a host, as older plan files have, is
+// taken to be on repository's host, so it matches on owner and name.
+func resolvePlanFile(file planfile.File, repository repo.Repository, prs []dependabot.PR) (planFileResolution, error) {
+	if fileRepository, err := repo.Parse(file.Repo, repository.Host()); err != nil || !fileRepository.Same(repository) {
+		return planFileResolution{}, fmt.Errorf("plan file is for %s but the target repository is %s; rerun with --repo %s or regenerate the plan", file.Repo, repository, file.Repo)
 	}
 
 	byNumber := make(map[int]dependabot.PR, len(prs))
@@ -171,28 +173,6 @@ func resolvePlanFile(file planfile.File, repo string, prs []dependabot.PR) (plan
 	return res, nil
 }
 
-// sameRepo compares [HOST/]OWNER/REPO values case-insensitively. Hosts are compared only when
-// both values include one.
-func sameRepo(left, right string) bool {
-	leftParts := repoParts(left)
-	rightParts := repoParts(right)
-	if len(leftParts) < 2 || len(rightParts) < 2 {
-		return false
-	}
-	if len(leftParts) > 2 && len(rightParts) > 2 {
-		return slices.Equal(leftParts, rightParts)
-	}
-	return slices.Equal(leftParts[len(leftParts)-2:], rightParts[len(rightParts)-2:])
-}
-
-func repoParts(repo string) []string {
-	repo = strings.Trim(strings.ToLower(strings.TrimSpace(repo)), "/")
-	if repo == "" {
-		return nil
-	}
-	return strings.Split(repo, "/")
-}
-
 func writePlanFileNotices(w io.Writer, res planFileResolution, reportUnlisted bool) error {
 	var builder strings.Builder
 	if len(res.dropped) > 0 {
@@ -227,25 +207,25 @@ func formatPRNumbers(numbers []int) string {
 }
 
 // planFromFile reads a saved plan from path ("-" for stdin) and resolves it against the
-// currently open Dependabot PRs.
-func planFromFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, path string) (planFileResolution, string, error) {
+// currently open Dependabot PRs of target, or of the repository gh infers when target is zero.
+func planFromFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, path string) (planFileResolution, repo.Repository, error) {
 	file, err := readPlanFile(cmd, path)
 	if err != nil {
-		return planFileResolution{}, "", err
+		return planFileResolution{}, repo.Repository{}, err
 	}
 
-	repo, err := resolveRepo(cmd.Context(), deps, opts.repo)
+	repository, err := resolveRepository(cmd.Context(), deps, target)
 	if err != nil {
-		return planFileResolution{}, "", err
+		return planFileResolution{}, repo.Repository{}, err
 	}
 
-	prs, err := discoverDependabotPRs(cmd.Context(), deps, opts)
+	prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, repository)
 	if err != nil {
-		return planFileResolution{}, "", err
+		return planFileResolution{}, repo.Repository{}, err
 	}
 
-	res, err := resolvePlanFile(file, repo, prs)
-	return res, repo, err
+	res, err := resolvePlanFile(file, repository, prs)
+	return res, repository, err
 }
 
 func readPlanFile(cmd *cobra.Command, path string) (planfile.File, error) {
@@ -276,37 +256,38 @@ func parsePlanFilePath(path string) (file planfile.File, err error) {
 	return planfile.Parse(reader)
 }
 
-// planFromEditor renders the current plan to a temporary file, lets the user edit it, and
-// resolves the result. ok is false when there was nothing to edit and a message was printed.
-func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, changeKinds []dependabot.ChangeKind, includeDrafts bool) (res planFileResolution, repo string, ok bool, err error) {
-	prs, err := discoverDependabotPRs(cmd.Context(), deps, opts)
+// planFromEditor renders the current plan of target, or of the repository gh infers when target
+// is zero, to a temporary file, lets the user edit it, and resolves the result. ok is false when
+// there was nothing to edit and a message was printed.
+func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, changeKinds []dependabot.ChangeKind, includeDrafts bool) (res planFileResolution, repository repo.Repository, ok bool, err error) {
+	prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, target)
 	if err != nil {
-		return planFileResolution{}, "", false, err
+		return planFileResolution{}, repo.Repository{}, false, err
 	}
 	if err := warnUnmatchedEcosystems(cmd.ErrOrStderr(), prs, opts); err != nil {
-		return planFileResolution{}, "", false, err
+		return planFileResolution{}, repo.Repository{}, false, err
 	}
 	if len(prs) == 0 {
-		return planFileResolution{}, "", false, printLine(cmd.OutOrStdout(), noOpenDependabotPRsMessage)
+		return planFileResolution{}, repo.Repository{}, false, printLine(cmd.OutOrStdout(), noOpenDependabotPRsMessage)
 	}
 
 	contents := buildPlanFileContents(cmd, prs, opts, changeKinds, includeDrafts)
 	if contents.empty() {
-		return planFileResolution{}, "", false, printLine(cmd.OutOrStdout(), noEligiblePRsMessage)
+		return planFileResolution{}, repo.Repository{}, false, printLine(cmd.OutOrStdout(), noEligiblePRsMessage)
 	}
 
 	if deps.editor == nil {
-		return planFileResolution{}, "", false, errors.New("editing plan: no editor configured")
+		return planFileResolution{}, repo.Repository{}, false, errors.New("editing plan: no editor configured")
 	}
 
-	repo, err = resolveRepo(cmd.Context(), deps, opts.repo)
+	repository, err = resolveRepository(cmd.Context(), deps, target)
 	if err != nil {
-		return planFileResolution{}, "", false, err
+		return planFileResolution{}, repo.Repository{}, false, err
 	}
 
-	path, err := writeTempPlanFile(repo, contents)
+	path, err := writeTempPlanFile(repository, contents)
 	if err != nil {
-		return planFileResolution{}, "", false, err
+		return planFileResolution{}, repo.Repository{}, false, err
 	}
 	keep := false
 	defer func() {
@@ -316,28 +297,28 @@ func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, 
 	}()
 
 	if err := deps.editor.Edit(cmd.Context(), path); err != nil {
-		return planFileResolution{}, "", false, fmt.Errorf("editing plan: %w", err)
+		return planFileResolution{}, repo.Repository{}, false, fmt.Errorf("editing plan: %w", err)
 	}
 
 	file, err := parsePlanFilePath(path)
 	if err == nil {
-		res, err = resolvePlanFile(file, repo, prs)
+		res, err = resolvePlanFile(file, repository, prs)
 	}
 	if err != nil {
 		keep = true
-		return planFileResolution{}, "", false, fmt.Errorf("edited plan: %w (kept at %s; fix it and rerun with --plan %s)", err, path, path)
+		return planFileResolution{}, repo.Repository{}, false, fmt.Errorf("edited plan: %w (kept at %s; fix it and rerun with --plan %s)", err, path, path)
 	}
 
-	return res, repo, true, nil
+	return res, repository, true, nil
 }
 
-func writeTempPlanFile(repo string, contents planFileContents) (string, error) {
+func writeTempPlanFile(repository repo.Repository, contents planFileContents) (string, error) {
 	file, err := os.CreateTemp("", "depflow-plan-*.txt")
 	if err != nil {
 		return "", fmt.Errorf("creating plan file: %w", err)
 	}
 
-	writeErr := planfile.Write(file, repo, time.Now(), contents.picks, contents.skips)
+	writeErr := planfile.Write(file, repository.String(), time.Now(), contents.picks, contents.skips)
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		_ = os.Remove(file.Name())

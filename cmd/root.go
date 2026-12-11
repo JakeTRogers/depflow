@@ -11,25 +11,26 @@ import (
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 )
 
 type prLister interface {
-	ListOpenPullRequests(ctx context.Context, repo string, limit int) ([]githubcli.PullRequest, error)
-	FirstCommitMessages(ctx context.Context, repo string, numbers []int) (map[int]string, error)
+	ListOpenPullRequests(ctx context.Context, repository repo.Repository, limit int) ([]githubcli.PullRequest, error)
+	FirstCommitMessages(ctx context.Context, repository repo.Repository, numbers []int) (map[int]string, error)
 }
 
 type prOperator interface {
 	executor.Operator
-	ReadMergeCapabilities(ctx context.Context, repo string) (githubcli.MergeCapabilities, error)
+	ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (githubcli.MergeCapabilities, error)
 }
 
 type repoResolver interface {
-	ResolveRepo(ctx context.Context) (string, error)
+	ResolveRepo(ctx context.Context) (repo.Repository, error)
 }
 
 type alertLister interface {
-	ListOpenDependabotAlerts(ctx context.Context, repo string) ([]githubcli.DependabotAlert, error)
+	ListOpenDependabotAlerts(ctx context.Context, repository repo.Repository) ([]githubcli.DependabotAlert, error)
 }
 
 type commandDeps struct {
@@ -41,6 +42,8 @@ type commandDeps struct {
 	alerts alertLister
 	// resumeDir is where execute writes a resume plan after stopping early; empty disables it.
 	resumeDir string
+	// getenv reads the environment, such as GH_HOST; nil reads an empty environment.
+	getenv func(string) string
 }
 
 type commandOptions struct {
@@ -71,6 +74,7 @@ func defaultDeps() (commandDeps, error) {
 		editor:    newTerminalEditor(),
 		alerts:    client,
 		resumeDir: os.TempDir(),
+		getenv:    os.Getenv,
 	}, nil
 }
 

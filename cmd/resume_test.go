@@ -206,8 +206,8 @@ func TestExecuteWritesResumePlanAfterFailure(t *testing.T) {
 	for _, entry := range parsed.Picks() {
 		picks = append(picks, entry.Number)
 	}
-	if parsed.Repo != "owner/repo" || !reflect.DeepEqual(picks, []int{13, 10, 11}) {
-		t.Fatalf("resume plan repo = %q picks = %v, want owner/repo [13 10 11]", parsed.Repo, picks)
+	if parsed.Repo != "github.com/owner/repo" || !reflect.DeepEqual(picks, []int{13, 10, 11}) {
+		t.Fatalf("resume plan repo = %q picks = %v, want github.com/owner/repo [13 10 11]", parsed.Repo, picks)
 	}
 
 	resumed := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: &fakeExecuteOperator{}}, "",

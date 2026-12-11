@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/JakeTRogers/depflow/internal/terminal"
 )
 
@@ -98,7 +99,7 @@ func summarizeChecks(checks []githubcli.StatusCheck) string {
 // treated as "no CI configured" once cfg.CheckGrace has elapsed since observing that head.
 // After a branch update, including a head change observed while polling, passing checks are not
 // trusted before the grace period either, so checks that register late are not skipped.
-func waitForChecks(ctx context.Context, op Operator, repo string, number int, freshCommit bool, cfg Config, log *slog.Logger, progress Progress) (checkResult, error) {
+func waitForChecks(ctx context.Context, op Operator, repo repo.Repository, number int, freshCommit bool, cfg Config, log *slog.Logger, progress Progress) (checkResult, error) {
 	start := time.Now()
 	progress.SetStatus(waitStatus(fmt.Sprintf("Waiting for CI on PR #%d", number), cfg, start, ""))
 
@@ -208,7 +209,7 @@ func isManagedRun(run githubcli.WorkflowRun) bool {
 // failure: the wait ends with a warning after cfg.PostMergeGrace (or the timeout, if sooner),
 // since path filters can legitimately skip every workflow. Recent run history cannot establish
 // that the branch has no push-triggered workflows.
-func waitForPostMergeCI(ctx context.Context, op Operator, repo string, branch string, mergeSHA string, cfg Config, log *slog.Logger, progress Progress) error {
+func waitForPostMergeCI(ctx context.Context, op Operator, repo repo.Repository, branch string, mergeSHA string, cfg Config, log *slog.Logger, progress Progress) error {
 	start := time.Now()
 	progress.SetStatus(waitStatus(fmt.Sprintf("Waiting for post-merge CI on %s", branch), cfg, start, ""))
 
@@ -325,7 +326,7 @@ func waitForPostMergeCI(ctx context.Context, op Operator, repo string, branch st
 }
 
 // waitForBranchUpdate polls CompareBranches until the PR branch is no longer behind its base.
-func waitForBranchUpdate(ctx context.Context, op Operator, repo string, base string, head string, number int, cfg Config, log *slog.Logger, progress Progress) error {
+func waitForBranchUpdate(ctx context.Context, op Operator, repo repo.Repository, base string, head string, number int, cfg Config, log *slog.Logger, progress Progress) error {
 	start := time.Now()
 	progress.SetStatus(waitStatus(fmt.Sprintf("Waiting for branch update on PR #%d", number), cfg, start, ""))
 

@@ -18,6 +18,7 @@ Go CLI that discovers open Dependabot pull requests, plans a deterministic proce
 - `internal/planfile/` — renders/parses `git rebase -i`-style plan files (`pick`/`skip` lines) for `plan -o`, `execute --edit`, `execute --plan`; `cmd/planfile.go` resolves picks against freshly discovered Dependabot PRs so a file can never merge anything else.
 - `internal/executor/` — sequential stop-on-first-failure processing loop; polling helpers in `wait.go`; sentinel errors in `errors.go`.
 - `internal/githubcli/` — thin `gh` subprocess wrapper (list/view/approve/merge/comment/compare/runs); sets `GH_PAGER=""` and resolves the `gh` binary once.
+- `internal/repo/` — `Repository` value type (host, owner, name) and the only `[HOST/]OWNER/REPO` parser; the caller supplies the default host for a bare form (`cmd/repository.go`: `GH_HOST`, else github.com). Each command resolves its `Repository` once and passes it to every `gh` call, which gets an explicit `--repo`/`--hostname`.
 - `internal/progress/` — mpb live progress tracker plus verbosity-filtered slog logger that writes above the bar.
 - `internal/terminal/` — strips terminal control bytes from GitHub-sourced strings.
 - Interfaces are defined at the consumer: `executor.Operator` and `executor.Progress` live in `internal/executor` and are satisfied by the package-private types returned by `githubcli.NewClient()` and `progress.NewTracker()`.

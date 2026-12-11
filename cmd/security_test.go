@@ -10,6 +10,7 @@ import (
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planfile"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 type fakeAlerts struct {
@@ -18,8 +19,8 @@ type fakeAlerts struct {
 	repos  []string
 }
 
-func (f *fakeAlerts) ListOpenDependabotAlerts(_ context.Context, repo string) ([]githubcli.DependabotAlert, error) {
-	f.repos = append(f.repos, repo)
+func (f *fakeAlerts) ListOpenDependabotAlerts(_ context.Context, repository repo.Repository) ([]githubcli.DependabotAlert, error) {
+	f.repos = append(f.repos, repository.String())
 	return f.alerts, f.err
 }
 
@@ -89,8 +90,8 @@ func TestSecuritySignalInOutputs(t *testing.T) {
 					t.Fatalf("output should not contain %q:\n%s%s", fragment, run.stdout, run.stderr)
 				}
 			}
-			if len(test.alerts.repos) != 1 || test.alerts.repos[0] != "owner/repo" {
-				t.Fatalf("alert lookups = %v, want one for owner/repo", test.alerts.repos)
+			if len(test.alerts.repos) != 1 || test.alerts.repos[0] != "github.com/owner/repo" {
+				t.Fatalf("alert lookups = %v, want one for github.com/owner/repo", test.alerts.repos)
 			}
 		})
 	}

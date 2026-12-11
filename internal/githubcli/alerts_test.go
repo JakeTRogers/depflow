@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestListOpenDependabotAlerts(t *testing.T) {
@@ -14,7 +16,7 @@ func TestListOpenDependabotAlerts(t *testing.T) {
 	executor := &stubExecutor{output: []byte(`{"ecosystem":"npm","package":"lodash","severity":"high"}
 {"ecosystem":"pip","package":"requests","severity":"medium"}
 `)}
-	alerts, err := newClient(executor).ListOpenDependabotAlerts(context.Background(), "owner/repo")
+	alerts, err := newClient(executor).ListOpenDependabotAlerts(context.Background(), ownerRepo)
 	if err != nil {
 		t.Fatalf("ListOpenDependabotAlerts() error = %v", err)
 	}
@@ -22,7 +24,7 @@ func TestListOpenDependabotAlerts(t *testing.T) {
 	if !reflect.DeepEqual(alerts, want) {
 		t.Fatalf("alerts = %+v, want %+v", alerts, want)
 	}
-	wantArgs := []string{"api", "repos/owner/repo/dependabot/alerts?state=open&per_page=100", "--paginate", "--jq", alertsJQ}
+	wantArgs := []string{"api", "repos/owner/repo/dependabot/alerts?state=open&per_page=100", "--hostname", "github.com", "--paginate", "--jq", alertsJQ}
 	if !reflect.DeepEqual(executor.calls[0], wantArgs) {
 		t.Fatalf("args = %#v, want %#v", executor.calls[0], wantArgs)
 	}
@@ -31,7 +33,7 @@ func TestListOpenDependabotAlerts(t *testing.T) {
 func TestListOpenDependabotAlertsEmpty(t *testing.T) {
 	t.Parallel()
 
-	alerts, err := newClient(&stubExecutor{}).ListOpenDependabotAlerts(context.Background(), "owner/repo")
+	alerts, err := newClient(&stubExecutor{}).ListOpenDependabotAlerts(context.Background(), ownerRepo)
 	if err != nil || len(alerts) != 0 {
 		t.Fatalf("ListOpenDependabotAlerts() = %v, %v; want no alerts", alerts, err)
 	}
@@ -40,40 +42,38 @@ func TestListOpenDependabotAlertsEmpty(t *testing.T) {
 func TestListOpenDependabotAlertsErrors(t *testing.T) {
 	t.Parallel()
 
-	_, err := newClient(&stubExecutor{err: &commandError{err: errors.New("exit status 1"), output: "gh: You are not authorized to perform this operation. (HTTP 403)"}}).ListOpenDependabotAlerts(context.Background(), "owner/repo")
+	_, err := newClient(&stubExecutor{err: &commandError{err: errors.New("exit status 1"), output: "gh: You are not authorized to perform this operation. (HTTP 403)"}}).ListOpenDependabotAlerts(context.Background(), ownerRepo)
 	if err == nil || !strings.Contains(err.Error(), "listing Dependabot alerts: running gh api repos/owner/repo/dependabot/alerts") || !strings.Contains(err.Error(), "HTTP 403") {
 		t.Fatalf("error = %v, want wrapped gh error", err)
 	}
 
-	_, err = newClient(&stubExecutor{output: []byte("not json")}).ListOpenDependabotAlerts(context.Background(), "owner/repo")
+	_, err = newClient(&stubExecutor{output: []byte("not json")}).ListOpenDependabotAlerts(context.Background(), ownerRepo)
 	if err == nil || !strings.Contains(err.Error(), "decoding Dependabot alerts") {
 		t.Fatalf("error = %v, want decoding error", err)
 	}
 
-	_, err = newClient(&stubExecutor{}).ListOpenDependabotAlerts(context.Background(), "a/b/c/d")
-	if err == nil || !strings.Contains(err.Error(), "OWNER/REPO") {
-		t.Fatalf("error = %v, want repo format error", err)
+	_, err = newClient(&stubExecutor{}).ListOpenDependabotAlerts(context.Background(), repo.Repository{})
+	if err == nil || !strings.Contains(err.Error(), "listing Dependabot alerts: no repository given") {
+		t.Fatalf("error = %v, want no repository error", err)
 	}
 }
 
-func TestDependabotAlertsArgs(t *testing.T) {
+func TestListOpenDependabotAlertsSendsTheRepositoryHost(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		repo string
-		want []string
+	for _, test := range []struct {
+		repository repo.Repository
+		want       []string
 	}{
-		{repo: "git.example.com/acme/tool", want: []string{"api", "repos/acme/tool/dependabot/alerts?state=open&per_page=100", "--hostname", "git.example.com", "--paginate", "--jq", alertsJQ}},
-	}
-	for _, test := range tests {
-		got, err := dependabotAlertsArgs(test.repo)
-		if err != nil || !reflect.DeepEqual(got, test.want) {
-			t.Fatalf("dependabotAlertsArgs(%q) = %#v, %v; want %#v", test.repo, got, err, test.want)
+		{repository: acmeTool, want: []string{"api", "repos/acme/tool/dependabot/alerts?state=open&per_page=100", "--hostname", "git.example.com", "--paginate", "--jq", alertsJQ}},
+		{repository: repo.MustParse("acme/tool", "ghes.example.com"), want: []string{"api", "repos/acme/tool/dependabot/alerts?state=open&per_page=100", "--hostname", "ghes.example.com", "--paginate", "--jq", alertsJQ}},
+	} {
+		executor := &stubExecutor{}
+		if _, err := newClient(executor).ListOpenDependabotAlerts(context.Background(), test.repository); err != nil {
+			t.Fatalf("ListOpenDependabotAlerts(%s) error = %v", test.repository, err)
 		}
-	}
-	for _, repo := range []string{"", "badformat"} {
-		if _, err := dependabotAlertsArgs(repo); err == nil {
-			t.Fatalf("dependabotAlertsArgs(%q) error = nil, want format error", repo)
+		if !reflect.DeepEqual(executor.calls[0], test.want) {
+			t.Fatalf("args = %#v, want %#v", executor.calls[0], test.want)
 		}
 	}
 }

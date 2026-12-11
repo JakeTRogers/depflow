@@ -13,6 +13,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 )
 
@@ -42,8 +43,12 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			target, err := targetRepository(deps, opts)
+			if err != nil {
+				return err
+			}
 
-			prs, err := discoverDependabotPRs(cmd.Context(), deps, opts)
+			prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}
@@ -52,7 +57,7 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			}
 
 			if planOpts.output != "" {
-				return writePlanFile(cmd, deps, opts, prs, changeKinds, planOpts)
+				return writePlanFile(cmd, deps, opts, target, prs, changeKinds, planOpts)
 			}
 
 			filterOpts := buildFilterOptions(opts, changeKinds, planOpts.includeDrafts, true)
@@ -203,9 +208,10 @@ func writePlannedPR(writer io.Writer, index int, item planner.PlannedPR) error {
 	return nil
 }
 
-// writePlanFile saves an editable plan to planOpts.output ("-" for stdout). Status messages go
-// to stderr when the plan itself is written to stdout.
-func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, prs []dependabot.PR, changeKinds []dependabot.ChangeKind, planOpts *planOptions) error {
+// writePlanFile saves an editable plan for target, or for the repository gh infers when target is
+// zero, to planOpts.output ("-" for stdout). Status messages go to stderr when the plan itself is
+// written to stdout.
+func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, prs []dependabot.PR, changeKinds []dependabot.ChangeKind, planOpts *planOptions) error {
 	toStdout := planOpts.output == "-"
 	status := cmd.OutOrStdout()
 	if toStdout {
@@ -220,13 +226,13 @@ func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, p
 		return printLine(status, noEligiblePRsMessage)
 	}
 
-	repo, err := resolveRepo(cmd.Context(), deps, opts.repo)
+	repository, err := resolveRepository(cmd.Context(), deps, target)
 	if err != nil {
 		return err
 	}
 
 	if toStdout {
-		return planfile.Write(cmd.OutOrStdout(), repo, time.Now(), contents.picks, contents.skips)
+		return planfile.Write(cmd.OutOrStdout(), repository.String(), time.Now(), contents.picks, contents.skips)
 	}
 
 	// O_EXCL refuses an existing file in the same step that creates it, so a hand-edited plan is
@@ -242,7 +248,7 @@ func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, p
 	if err != nil {
 		return fmt.Errorf("creating plan file: %w", err)
 	}
-	writeErr := planfile.Write(file, repo, time.Now(), contents.picks, contents.skips)
+	writeErr := planfile.Write(file, repository.String(), time.Now(), contents.picks, contents.skips)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return fmt.Errorf("saving plan file %s: %w", planOpts.output, err)
 	}

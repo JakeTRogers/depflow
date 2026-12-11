@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // PullRequest captures the open PR fields required for milestone 1.
@@ -33,7 +35,7 @@ type PullRequestLabel struct {
 }
 
 // ListOpenPullRequests returns open PRs for the current repo or an explicit repo override.
-func (c *client) ListOpenPullRequests(ctx context.Context, repo string, limit int) ([]PullRequest, error) {
+func (c *client) ListOpenPullRequests(ctx context.Context, repository repo.Repository, limit int) ([]PullRequest, error) {
 	if limit < 1 {
 		return nil, fmt.Errorf("listing open pull requests: limit must be greater than zero")
 	}
@@ -48,9 +50,7 @@ func (c *client) ListOpenPullRequests(ctx context.Context, repo string, limit in
 		"--json",
 		"number,title,body,url,isDraft,author,labels,headRefName,baseRefName",
 	}
-	if repo != "" {
-		args = append(args, "--repo", repo)
-	}
+	args = append(args, repository.RepoArgs()...)
 
 	var pullRequests []PullRequest
 	if err := c.runJSON(ctx, &pullRequests, args...); err != nil {

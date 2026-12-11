@@ -112,7 +112,7 @@ func TestConfigScopeAndReset(t *testing.T) {
 	}
 	t.Setenv("GH_HOST", "git.example.com")
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	deps := commandDeps{resolver: &fakeRepoResolver{repo: "git.example.com/acme/tool"}}
+	deps := commandDeps{resolver: &fakeRepoResolver{repo: "git.example.com/acme/tool"}, getenv: os.Getenv}
 	for _, args := range [][]string{
 		{"config", "set", "merge-method", "squash"},
 		{"config", "set", "merge-method", "rebase", "--repo", "acme/tool"},

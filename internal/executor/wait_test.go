@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestWaitForChecks(t *testing.T) {
@@ -76,7 +77,7 @@ func TestWaitForChecks(t *testing.T) {
 			ctx := context.Background()
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-			result, err := waitForChecks(ctx, tc.op, "owner/repo", 1, false, testConfig(), log, nopProgress{})
+			result, err := waitForChecks(ctx, tc.op, testRepo, 1, false, testConfig(), log, nopProgress{})
 
 			if tc.wantErr && err == nil {
 				t.Fatal("expected error, got nil")
@@ -115,7 +116,7 @@ func TestWaitForChecksTerminalFailureConclusionsReturnErrCheckFailed(t *testing.
 			}
 
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			result, err := waitForChecks(context.Background(), op, "owner/repo", 1, false, testConfig(), log, nopProgress{})
+			result, err := waitForChecks(context.Background(), op, testRepo, 1, false, testConfig(), log, nopProgress{})
 			if !errors.Is(err, ErrCheckFailed) {
 				t.Fatalf("error for %q: got %v, want %v", conclusion, err, ErrCheckFailed)
 			}
@@ -155,7 +156,7 @@ func TestWaitForChecksShowChecksReportsPendingDetail(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	spy := &spyProgress{}
 
-	if _, err := waitForChecks(context.Background(), op, "owner/repo", 1, false, cfg, log, spy); err != nil {
+	if _, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, spy); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -201,7 +202,7 @@ func TestWaitForChecksShowChecksSanitizesCheckNames(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	spy := &spyProgress{}
 
-	if _, err := waitForChecks(context.Background(), op, "owner/repo", 1, false, cfg, log, spy); err != nil {
+	if _, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, spy); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -235,7 +236,7 @@ func TestWaitForChecksAdminCollectsFailuresAfterAllChecksSettle(t *testing.T) {
 	cfg.Admin = true
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	result, err := waitForChecks(context.Background(), op, "owner/repo", 1, false, cfg, log, nopProgress{})
+	result, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, nopProgress{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -269,7 +270,7 @@ func TestWaitForChecksNonAdminFailsFastOnFirstFailure(t *testing.T) {
 	cfg.Admin = false
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	result, err := waitForChecks(context.Background(), op, "owner/repo", 1, false, cfg, log, nopProgress{})
+	result, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, nopProgress{})
 	if !errors.Is(err, ErrCheckFailed) {
 		t.Fatalf("error: got %v, want %v", err, ErrCheckFailed)
 	}
@@ -310,7 +311,7 @@ func TestWaitForChecksTimeoutReturnsErrCheckTimeout(t *testing.T) {
 
 	cfg := Config{PollInterval: time.Millisecond, CheckTimeout: 5 * time.Millisecond}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	_, err := waitForChecks(context.Background(), op, "owner/repo", 1, false, cfg, log, nopProgress{})
+	_, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, nopProgress{})
 	if !errors.Is(err, ErrCheckTimeout) {
 		t.Fatalf("error: got %v, want %v", err, ErrCheckTimeout)
 	}
@@ -333,7 +334,7 @@ func TestWaitForChecksParentCancellationReturnsContextError(t *testing.T) {
 	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	_, err := waitForChecks(ctx, op, "owner/repo", 1, false, testConfig(), log, nopProgress{})
+	_, err := waitForChecks(ctx, op, testRepo, 1, false, testConfig(), log, nopProgress{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error: got %v, want %v", err, context.Canceled)
 	}
@@ -427,7 +428,7 @@ func TestWaitForPostMergeCI(t *testing.T) {
 			if tc.wantErrIs == ErrPostMergeTimeout {
 				cfg = Config{PollInterval: time.Millisecond, PostMergeTimeout: 5 * time.Millisecond, RequirePostMergeCI: true}
 			}
-			err := waitForPostMergeCI(ctx, tc.op, "owner/repo", "main", "abc123", cfg, log, nopProgress{})
+			err := waitForPostMergeCI(ctx, tc.op, testRepo, "main", "abc123", cfg, log, nopProgress{})
 
 			if tc.wantErr && err == nil {
 				t.Fatal("expected error, got nil")
@@ -462,7 +463,7 @@ func TestWaitForPostMergeCITerminalFailureConclusions(t *testing.T) {
 			}
 
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			err := waitForPostMergeCI(context.Background(), op, "owner/repo", "main", "abc123", testConfig(), log, nopProgress{})
+			err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", testConfig(), log, nopProgress{})
 			if err == nil {
 				t.Fatalf("expected error for conclusion %q", conclusion)
 			}
@@ -489,7 +490,7 @@ func TestWaitForPostMergeCIReturnsEarlyOnCompletedFailure(t *testing.T) {
 	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	err := waitForPostMergeCI(context.Background(), op, "owner/repo", "main", "abc123", testConfig(), log, nopProgress{})
+	err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", testConfig(), log, nopProgress{})
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -521,7 +522,7 @@ func TestWaitForPostMergeCIShowChecksSanitizesRunNames(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	spy := &spyProgress{}
 
-	if err := waitForPostMergeCI(context.Background(), op, "owner/repo", "main", "abc123", cfg, log, spy); err != nil {
+	if err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", cfg, log, spy); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -552,7 +553,7 @@ func TestWaitForBranchUpdate(t *testing.T) {
 		}
 		cfg := Config{PollInterval: time.Millisecond, CheckTimeout: time.Second}
 		log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		err := waitForBranchUpdate(context.Background(), op, "owner/repo", "main", "feature", 1, cfg, log, nopProgress{})
+		err := waitForBranchUpdate(context.Background(), op, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -573,7 +574,7 @@ func TestWaitForBranchUpdate(t *testing.T) {
 		}
 		cfg := Config{PollInterval: time.Millisecond, CheckTimeout: time.Second}
 		log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		err := waitForBranchUpdate(context.Background(), op, "owner/repo", "main", "feature", 1, cfg, log, nopProgress{})
+		err := waitForBranchUpdate(context.Background(), op, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -597,7 +598,7 @@ func TestWaitForBranchUpdate(t *testing.T) {
 		}
 		cfg := Config{PollInterval: time.Millisecond, CheckTimeout: 5 * time.Millisecond}
 		log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		err := waitForBranchUpdate(context.Background(), op, "owner/repo", "main", "feature", 1, cfg, log, nopProgress{})
+		err := waitForBranchUpdate(context.Background(), op, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
 		if err == nil {
 			t.Fatal("expected timeout error")
 		}
@@ -614,7 +615,7 @@ type repeatingViewOperator struct {
 	calls  int
 }
 
-func (r *repeatingViewOperator) ViewPullRequest(context.Context, string, int) (githubcli.PRDetail, error) {
+func (r *repeatingViewOperator) ViewPullRequest(context.Context, repo.Repository, int) (githubcli.PRDetail, error) {
 	r.calls++
 	return r.detail, nil
 }
@@ -652,7 +653,7 @@ func TestWaitForChecksGracePeriod(t *testing.T) {
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
 			start := time.Now()
-			result, err := waitForChecks(context.Background(), op, "owner/repo", 1, tc.freshCommit, cfg, log, nopProgress{})
+			result, err := waitForChecks(context.Background(), op, testRepo, 1, tc.freshCommit, cfg, log, nopProgress{})
 			elapsed := time.Since(start)
 
 			if tc.wantErrIs != nil {
@@ -685,7 +686,7 @@ type changingHeadOperator struct {
 	headObservedAt time.Time
 }
 
-func (o *changingHeadOperator) ViewPullRequest(ctx context.Context, _ string, _ int) (githubcli.PRDetail, error) {
+func (o *changingHeadOperator) ViewPullRequest(ctx context.Context, _ repo.Repository, _ int) (githubcli.PRDetail, error) {
 	if o.calls > 0 && len(o.details) > 1 {
 		timer := time.NewTimer(o.delay)
 		defer timer.Stop()
@@ -733,7 +734,7 @@ func TestWaitForChecksRestartsGraceOnHeadChange(t *testing.T) {
 			details = append(details, githubcli.PRDetail{HeadRefOid: "sha-new", StatusCheckRollup: tc.checks})
 			op := &changingHeadOperator{details: details, delay: cfg.CheckGrace + 10*time.Millisecond}
 
-			result, err := waitForChecks(context.Background(), op, "owner/repo", 1, tc.freshCommit, cfg, testLogger(), nopProgress{})
+			result, err := waitForChecks(context.Background(), op, testRepo, 1, tc.freshCommit, cfg, testLogger(), nopProgress{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -757,7 +758,7 @@ type repeatingRunsOperator struct {
 	calls int
 }
 
-func (r *repeatingRunsOperator) ListWorkflowRuns(context.Context, string, string) ([]githubcli.WorkflowRun, error) {
+func (r *repeatingRunsOperator) ListWorkflowRuns(context.Context, repo.Repository, string) ([]githubcli.WorkflowRun, error) {
 	r.calls++
 	return r.runs, nil
 }
@@ -796,7 +797,7 @@ func TestWaitForPostMergeCIWithoutRunsForMergeCommit(t *testing.T) {
 			log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 			start := time.Now()
-			err := waitForPostMergeCI(context.Background(), op, "owner/repo", "main", "abc123", cfg, log, nopProgress{})
+			err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", cfg, log, nopProgress{})
 			elapsed := time.Since(start)
 
 			if tc.wantErrIs != nil {
@@ -841,7 +842,7 @@ func TestWaitForPostMergeCIDetectsLatePushRunWithoutPushHistory(t *testing.T) {
 			}}
 			cfg := testConfig()
 			cfg.PostMergeGrace = 50 * time.Millisecond
-			err := waitForPostMergeCI(context.Background(), op, "owner/repo", "main", "abc123", cfg, testLogger(), nopProgress{})
+			err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", cfg, testLogger(), nopProgress{})
 			if err == nil || !strings.Contains(err.Error(), `post-merge run "CI" failed`) {
 				t.Fatalf("error = %v, want late push failure", err)
 			}
@@ -857,7 +858,7 @@ func TestWaitForPostMergeCIIgnoresFailedManagedRuns(t *testing.T) {
 		{Name: "CI", Event: "push", Status: "completed", Conclusion: "success", HeadSHA: "abc123"},
 	}}
 	cfg := Config{PollInterval: time.Millisecond, PostMergeTimeout: time.Second, PostMergeGrace: time.Second}
-	if err := waitForPostMergeCI(context.Background(), op, "owner/repo", "main", "abc123", cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nopProgress{}); err != nil {
+	if err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nopProgress{}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

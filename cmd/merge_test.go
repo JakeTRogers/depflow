@@ -12,6 +12,7 @@ import (
 
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestExecuteMergePreferences(t *testing.T) {
@@ -35,11 +36,11 @@ func TestExecuteMergePreferences(t *testing.T) {
 			}
 			path := filepath.Join(t.TempDir(), "config.yaml")
 			if err := config.Update(path, func(document *config.Document) error {
-				if err := document.Set("", config.MergeMethod, "squash"); err != nil {
+				if err := document.Set(repo.Repository{}, config.MergeMethod, "squash"); err != nil {
 					return err
 				}
 				if test.repoPreference {
-					return document.Set("git.example.com/acme/tool", config.MergeMethod, "rebase")
+					return document.Set(repo.MustParse("git.example.com/acme/tool", ""), config.MergeMethod, "rebase")
 				}
 				return nil
 			}); err != nil {
@@ -75,7 +76,9 @@ func TestExecuteMergePreferences(t *testing.T) {
 func TestMergePreflightFailures(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := config.Update(path, func(document *config.Document) error { return document.Set("", config.MergeMethod, "merge") }); err != nil {
+	if err := config.Update(path, func(document *config.Document) error {
+		return document.Set(repo.Repository{}, config.MergeMethod, "merge")
+	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
@@ -85,8 +88,8 @@ func TestMergePreflightFailures(t *testing.T) {
 		want                     string
 		dryOK                    bool
 	}{
-		{"disabled", &githubcli.MergeCapabilities{Repo: "github.com/owner/repo", Methods: []string{"squash"}}, nil, nil, "--merge-method squash", false},
-		{"none", &githubcli.MergeCapabilities{Repo: "github.com/owner/repo"}, nil, nil, "methods: none", false},
+		{"disabled", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []string{"squash"}}, nil, nil, "--merge-method squash", false},
+		{"none", &githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost)}, nil, nil, "methods: none", false},
 		{"lookup", nil, errors.New("offline"), nil, "offline", true},
 		{"queue", nil, nil, githubcli.ErrMergeQueueUnsupported, "queue-managed", false},
 		{"policy lookup", nil, nil, errors.New("permission denied"), "permission denied", true},
@@ -129,7 +132,7 @@ type preflightOperator struct {
 	checkedPRs   []int
 }
 
-func (operator *preflightOperator) CheckMergeAllowed(_ context.Context, _ string, number int, _ string) error {
+func (operator *preflightOperator) CheckMergeAllowed(_ context.Context, _ repo.Repository, number int, _ string) error {
 	operator.checkedPRs = append(operator.checkedPRs, number)
 	return operator.policyErrors[number]
 }
@@ -137,12 +140,14 @@ func (operator *preflightOperator) CheckMergeAllowed(_ context.Context, _ string
 func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := config.Update(path, func(document *config.Document) error { return document.Set("", config.MergeMethod, "merge") }); err != nil {
+	if err := config.Update(path, func(document *config.Document) error {
+		return document.Set(repo.Repository{}, config.MergeMethod, "merge")
+	}); err != nil {
 		t.Fatal(err)
 	}
 	conflict := &githubcli.MethodNotAllowedError{
 		Method:       "merge",
-		Capabilities: githubcli.MergeCapabilities{Repo: "github.com/owner/repo", Methods: []string{"squash"}},
+		Capabilities: githubcli.MergeCapabilities{Repo: repo.MustParse("owner/repo", repo.DefaultHost), Methods: []string{"squash"}},
 	}
 	for _, test := range []struct {
 		name               string
@@ -198,13 +203,13 @@ type completionOperator struct {
 	repo string
 }
 
-func (operator *completionOperator) ReadMergeCapabilities(ctx context.Context, repo string) (githubcli.MergeCapabilities, error) {
-	operator.repo = repo
+func (operator *completionOperator) ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (githubcli.MergeCapabilities, error) {
+	operator.repo = repository.String()
 	if operator.wait {
 		<-ctx.Done()
 		return githubcli.MergeCapabilities{}, ctx.Err()
 	}
-	return operator.fakeExecuteOperator.ReadMergeCapabilities(ctx, repo)
+	return operator.fakeExecuteOperator.ReadMergeCapabilities(ctx, repository)
 }
 
 func TestMergeCompletion(t *testing.T) {

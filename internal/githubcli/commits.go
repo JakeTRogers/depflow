@@ -2,10 +2,12 @@ package githubcli
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // firstCommitBatchSize bounds the pull requests asked for in one GraphQL query. Each asks for a
@@ -15,8 +17,8 @@ const firstCommitBatchSize = 100
 
 // FirstCommitMessages returns the message of the first commit of each pull request in numbers,
 // keyed by number. A pull request GitHub returns no commit for is left out.
-func (c *client) FirstCommitMessages(ctx context.Context, repo string, numbers []int) (map[int]string, error) {
-	repoArgs, err := graphqlRepositoryArgs(repo)
+func (c *client) FirstCommitMessages(ctx context.Context, repository repo.Repository, numbers []int) (map[int]string, error) {
+	repositoryArgs, err := apiArgs(repository, graphqlEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("reading first commit messages: %w", err)
 	}
@@ -24,7 +26,7 @@ func (c *client) FirstCommitMessages(ctx context.Context, repo string, numbers [
 	messages := make(map[int]string, len(numbers))
 	for start := 0; start < len(numbers); start += firstCommitBatchSize {
 		batch := numbers[start:min(start+firstCommitBatchSize, len(numbers))]
-		args := append([]string{"api", "graphql", "-f", "query=" + firstCommitQuery(batch)}, repoArgs...)
+		args := append(slices.Clone(repositoryArgs), "-f", "query="+firstCommitQuery(batch))
 
 		var response struct {
 			Data struct {
@@ -66,21 +68,4 @@ func firstCommitQuery(numbers []int) string {
 
 func firstCommitAlias(number int) string {
 	return "pr" + strconv.Itoa(number)
-}
-
-var errRepoFormat = errors.New("repo must be in OWNER/REPO or HOST/OWNER/REPO format")
-
-// graphqlRepositoryArgs passes repo to a gh api graphql query as its $owner and $name variables.
-// An OWNER/REPO repo goes to gh's default host, which is also where gh pr list --repo looks.
-func graphqlRepositoryArgs(repo string) ([]string, error) {
-	switch strings.Count(repo, "/") {
-	case 1:
-		parts := strings.SplitN(repo, "/", 2)
-		return []string{"-f", "owner=" + parts[0], "-f", "name=" + parts[1]}, nil
-	case 2:
-		parts := strings.SplitN(repo, "/", 3)
-		return []string{"--hostname", parts[0], "-f", "owner=" + parts[1], "-f", "name=" + parts[2]}, nil
-	default:
-		return nil, errRepoFormat
-	}
 }

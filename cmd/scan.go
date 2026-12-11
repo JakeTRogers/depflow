@@ -15,7 +15,11 @@ func newScanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 		Short: "List open Dependabot pull requests",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			prs, err := discoverDependabotPRs(cmd.Context(), deps, opts)
+			target, err := targetRepository(deps, opts)
+			if err != nil {
+				return err
+			}
+			prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}

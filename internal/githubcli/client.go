@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 const maxCommandErrorOutput = 512
@@ -20,6 +22,27 @@ const ghExitAuthRequired = 4
 
 // ErrAuthRequired reports that gh is not authenticated for the target host.
 var ErrAuthRequired = errors.New("gh authentication required")
+
+// errNoRepository rejects the zero Repository for gh api requests, which cannot infer one.
+var errNoRepository = errors.New("no repository given")
+
+// graphqlEndpoint is the gh api endpoint of GitHub's GraphQL API.
+const graphqlEndpoint = "graphql"
+
+// apiArgs returns the leading arguments of a gh api request about repository: the endpoint, then
+// the flag that sends the request to repository's host. endpoint is graphqlEndpoint, whose query
+// gets repository's owner and name as its $owner and $name variables, or a REST path relative to
+// repos/OWNER/REPO. gh api cannot infer a repository, so the zero Repository is errNoRepository.
+func apiArgs(repository repo.Repository, endpoint string) ([]string, error) {
+	if repository.IsZero() {
+		return nil, errNoRepository
+	}
+	if endpoint == graphqlEndpoint {
+		args := append([]string{"api", graphqlEndpoint}, repository.HostnameArgs()...)
+		return append(args, "-f", "owner="+repository.Owner(), "-f", "name="+repository.Name()), nil
+	}
+	return append([]string{"api", "repos/" + repository.Owner() + "/" + repository.Name() + "/" + endpoint}, repository.HostnameArgs()...), nil
+}
 
 // commandError reports a failed gh invocation by gh's own message, falling back to the process
 // error (such as "exit status 1") when gh printed nothing.
@@ -92,20 +115,22 @@ type client struct {
 	exec executor
 }
 
-// Client provides the GitHub operations exposed by this package.
+// Client provides the GitHub operations exposed by this package. Each operation targets the
+// repository it is given; the zero Repository leaves gh to infer it from the current directory
+// where gh can, and is an error where it cannot.
 type Client interface {
-	ListOpenPullRequests(ctx context.Context, repo string, limit int) ([]PullRequest, error)
-	FirstCommitMessages(ctx context.Context, repo string, numbers []int) (map[int]string, error)
-	ViewPullRequest(ctx context.Context, repo string, number int) (PRDetail, error)
-	ApprovePullRequest(ctx context.Context, repo string, number int) error
-	MergePullRequest(ctx context.Context, repo string, number int, admin bool, method, headSHA string) error
-	ReadMergeCapabilities(ctx context.Context, repo string) (MergeCapabilities, error)
-	CheckMergeAllowed(ctx context.Context, repo string, number int, method string) error
-	CommentOnPR(ctx context.Context, repo string, number int, body string) error
-	ListWorkflowRuns(ctx context.Context, repo string, branch string) ([]WorkflowRun, error)
-	CompareBranches(ctx context.Context, repo string, base string, head string) (BranchComparison, error)
-	ResolveRepo(ctx context.Context) (string, error)
-	ListOpenDependabotAlerts(ctx context.Context, repo string) ([]DependabotAlert, error)
+	ListOpenPullRequests(ctx context.Context, repository repo.Repository, limit int) ([]PullRequest, error)
+	FirstCommitMessages(ctx context.Context, repository repo.Repository, numbers []int) (map[int]string, error)
+	ViewPullRequest(ctx context.Context, repository repo.Repository, number int) (PRDetail, error)
+	ApprovePullRequest(ctx context.Context, repository repo.Repository, number int) error
+	MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method, headSHA string) error
+	ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (MergeCapabilities, error)
+	CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method string) error
+	CommentOnPR(ctx context.Context, repository repo.Repository, number int, body string) error
+	ListWorkflowRuns(ctx context.Context, repository repo.Repository, branch string) ([]WorkflowRun, error)
+	CompareBranches(ctx context.Context, repository repo.Repository, base string, head string) (BranchComparison, error)
+	ResolveRepo(ctx context.Context) (repo.Repository, error)
+	ListOpenDependabotAlerts(ctx context.Context, repository repo.Repository) ([]DependabotAlert, error)
 }
 
 // NewClient returns a GitHub CLI client backed by the `gh` executable.
@@ -141,17 +166,21 @@ func newClient(exec executor) *client {
 	return &client{exec: exec}
 }
 
-// ResolveRepo returns the current GitHub repository inferred by the gh CLI.
-func (c *client) ResolveRepo(ctx context.Context) (string, error) {
-	var repo struct {
+// ResolveRepo returns the current GitHub repository inferred by the gh CLI, host included.
+func (c *client) ResolveRepo(ctx context.Context) (repo.Repository, error) {
+	var response struct {
 		URL string `json:"url"`
 	}
 
-	if err := c.runJSON(ctx, &repo, "repo", "view", "--json", "url"); err != nil {
-		return "", fmt.Errorf("resolving repository: %w", err)
+	if err := c.runJSON(ctx, &response, "repo", "view", "--json", "url"); err != nil {
+		return repo.Repository{}, fmt.Errorf("resolving repository: %w", err)
 	}
 
-	return repositoryFromURL(repo.URL)
+	repository, err := repo.FromURL(response.URL)
+	if err != nil {
+		return repo.Repository{}, fmt.Errorf("resolving repository: %w", err)
+	}
+	return repository, nil
 }
 
 func truncateOutput(output string, limit int) string {

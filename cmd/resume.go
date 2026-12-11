@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -60,12 +61,12 @@ func resumeItems(plan planner.Plan, result *executor.Result) (resume []planner.P
 
 // writeResumePlan saves the PRs left after a stopped run as a plan file and prints how to
 // continue from it.
-func writeResumePlan(cmd *cobra.Command, deps commandDeps, resume []planner.PlannedPR, result *executor.Result, repo string) error {
+func writeResumePlan(cmd *cobra.Command, deps commandDeps, resume []planner.PlannedPR, result *executor.Result, repository repo.Repository) error {
 	file, err := os.CreateTemp(deps.resumeDir, "depflow-resume-*.txt")
 	if err != nil {
 		return fmt.Errorf("creating resume plan: %w", err)
 	}
-	writeErr := planfile.Write(file, repo, time.Now(), resume, nil)
+	writeErr := planfile.Write(file, repository.String(), time.Now(), resume, nil)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return fmt.Errorf("saving resume plan %s: %w", file.Name(), err)
 	}

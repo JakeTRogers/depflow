@@ -5,31 +5,41 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"sort"
 	"strings"
 
-	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 )
 
-func discoverDependabotPRs(ctx context.Context, deps commandDeps, opts *commandOptions) ([]dependabot.PR, error) {
+// discoverDependabotPRs lists target's open Dependabot PRs and classifies them. A zero target
+// leaves gh to infer the repository; its GitHub API requests then go to the repository of the
+// listed PRs' URLs, because gh api sends its {owner}/{repo} placeholders to gh's default host
+// rather than the checkout's.
+func discoverDependabotPRs(ctx context.Context, deps commandDeps, opts *commandOptions, target repo.Repository) ([]dependabot.PR, error) {
 	if opts.limit < 1 {
 		return nil, fmt.Errorf("limit must be greater than zero")
 	}
 
-	prs, err := listOpenPullRequestsForDiscovery(ctx, deps, opts)
+	prs, err := listOpenPullRequestsForDiscovery(ctx, deps, opts, target)
 	if err != nil {
-		if opts.repo == "" && !errors.Is(err, githubcli.ErrAuthRequired) {
+		if target.IsZero() && !errors.Is(err, githubcli.ErrAuthRequired) {
 			return nil, fmt.Errorf("discovering open pull requests: %w; %s", err, rerunWithRepoHint("if the current repository cannot be inferred"))
 		}
 		return nil, fmt.Errorf("discovering open pull requests: %w", err)
 	}
 
-	prs, err = dependabotPRsWithCommitMetadata(ctx, deps, opts, prs)
+	repository := target
+	if repository.IsZero() && len(prs) > 0 {
+		if fromURL, err := repo.FromPullRequestURL(prs[0].URL); err == nil {
+			repository = fromURL
+		}
+	}
+
+	prs, err = dependabotPRsWithCommitMetadata(ctx, deps, repository, prs)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +57,7 @@ func discoverDependabotPRs(ctx context.Context, deps commandDeps, opts *commandO
 		return dependabotPRs[i].Number < dependabotPRs[j].Number
 	})
 
-	if err := markSecurityUpdates(ctx, deps, opts, dependabotPRs); err != nil {
+	if err := markSecurityUpdates(ctx, deps, opts, repository, dependabotPRs); err != nil {
 		return nil, err
 	}
 
@@ -56,9 +66,9 @@ func discoverDependabotPRs(ctx context.Context, deps commandDeps, opts *commandO
 
 // dependabotPRsWithCommitMetadata keeps the Dependabot PRs among prs and attaches each one's first
 // commit message, whose metadata block records the dependency type. When the messages cannot be
-// read, the PRs keep an unknown dependency type and keyword hints still apply; only a cancelled
-// run stops discovery.
-func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, opts *commandOptions, prs []githubcli.PullRequest) ([]githubcli.PullRequest, error) {
+// read, or repository is unknown, the PRs keep an unknown dependency type and keyword hints still
+// apply; only a cancelled run stops discovery.
+func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, repository repo.Repository, prs []githubcli.PullRequest) ([]githubcli.PullRequest, error) {
 	dependabotPRs := make([]githubcli.PullRequest, 0, len(prs))
 	numbers := make([]int, 0, len(prs))
 	for _, pr := range prs {
@@ -67,15 +77,11 @@ func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, opts
 			numbers = append(numbers, pr.Number)
 		}
 	}
-	if len(numbers) == 0 {
-		return dependabotPRs, nil
-	}
-	repo, ok := apiRepo(opts, dependabotPRs[0].URL)
-	if !ok {
+	if len(numbers) == 0 || repository.IsZero() {
 		return dependabotPRs, nil
 	}
 
-	messages, err := deps.lister.FirstCommitMessages(ctx, repo, numbers)
+	messages, err := deps.lister.FirstCommitMessages(ctx, repository, numbers)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("reading Dependabot commit metadata: %w", ctxErr)
@@ -88,34 +94,9 @@ func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, opts
 	return dependabotPRs, nil
 }
 
-// apiRepo names the repository for gh api requests: --repo when given, otherwise the
-// HOST/OWNER/REPO of a discovered PR's URL. gh api sends its {owner}/{repo} placeholders to its
-// default host rather than the checkout's, so depflow never relies on them.
-func apiRepo(opts *commandOptions, pullRequestURL string) (string, bool) {
-	if opts.repo != "" {
-		return opts.repo, true
-	}
-	return repoFromPullRequestURL(pullRequestURL)
-}
-
-// repoFromPullRequestURL returns the HOST/OWNER/REPO of a pull request URL such as
-// https://github.com/owner/repo/pull/12.
-func repoFromPullRequestURL(raw string) (string, bool) {
-	parsed, err := url.Parse(raw)
-	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
-		return "", false
-	}
-	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) != 4 || parts[2] != "pull" {
-		return "", false
-	}
-	repo, err := config.CanonicalRepo(parsed.Host + "/" + parts[0] + "/" + parts[1])
-	return repo, err == nil
-}
-
 // markSecurityUpdates records which PRs fix open Dependabot alerts. Alerts need extra access, so
 // when they cannot be read the PRs keep an unknown status, unless --security-only depends on it.
-func markSecurityUpdates(ctx context.Context, deps commandDeps, opts *commandOptions, prs []dependabot.PR) error {
+func markSecurityUpdates(ctx context.Context, deps commandDeps, opts *commandOptions, repository repo.Repository, prs []dependabot.PR) error {
 	if len(prs) == 0 {
 		return nil
 	}
@@ -126,15 +107,14 @@ func markSecurityUpdates(ctx context.Context, deps commandDeps, opts *commandOpt
 		return nil
 	}
 
-	repo, ok := apiRepo(opts, prs[0].URL)
-	if !ok {
+	if repository.IsZero() {
 		if opts.securityOnly {
 			return errors.New("--security-only needs the repository's Dependabot alerts, but its host could not be determined; pass --repo")
 		}
 		return nil
 	}
 
-	raw, err := deps.alerts.ListOpenDependabotAlerts(ctx, repo)
+	raw, err := deps.alerts.ListOpenDependabotAlerts(ctx, repository)
 	if err != nil {
 		if opts.securityOnly {
 			return fmt.Errorf("--security-only needs read access to the repository's Dependabot alerts: %w", err)
@@ -234,12 +214,12 @@ func writeLimitNotice(writer io.Writer, cut int, opts *commandOptions) error {
 	return nil
 }
 
-func listOpenPullRequestsForDiscovery(ctx context.Context, deps commandDeps, opts *commandOptions) ([]githubcli.PullRequest, error) {
+func listOpenPullRequestsForDiscovery(ctx context.Context, deps commandDeps, opts *commandOptions, target repo.Repository) ([]githubcli.PullRequest, error) {
 	requestLimit := min(max(opts.limit, defaultPullRequestLimit), maxDiscoveryPullRequestLimit)
 
 	previousCount := -1
 	for {
-		prs, err := deps.lister.ListOpenPullRequests(ctx, opts.repo, requestLimit)
+		prs, err := deps.lister.ListOpenPullRequests(ctx, target, requestLimit)
 		if err != nil {
 			return nil, err
 		}

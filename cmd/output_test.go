@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestSanitizeStripsTerminalControlBytes(t *testing.T) {
@@ -295,7 +296,7 @@ func TestListOpenPullRequestsForDiscoveryCapsGrowth(t *testing.T) {
 	lister := &fakeLister{pullRequests: pullRequests, respectLimit: true}
 	opts := &commandOptions{limit: 1}
 
-	prs, err := listOpenPullRequestsForDiscovery(t.Context(), commandDeps{lister: lister}, opts)
+	prs, err := listOpenPullRequestsForDiscovery(t.Context(), commandDeps{lister: lister}, opts, repo.Repository{})
 	if err != nil {
 		t.Fatalf("listOpenPullRequestsForDiscovery() error = %v", err)
 	}

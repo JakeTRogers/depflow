@@ -102,7 +102,7 @@ func TestPlanOutputStdoutRendersPicksAndDefaultExclusions(t *testing.T) {
 	}
 
 	want := []string{
-		"repo owner/repo\n",
+		"repo github.com/owner/repo\n",
 		"\npick #13 [ci] Bump actions/checkout from 4.1.0 to 4.1.1\npick #10 [patch] Bump lodash from 4.17.20 to 4.17.21\npick #11 [minor] Bump axios from 1.6.0 to 1.7.0\n",
 		"skip #14 [patch] Bump express from 4.18.1 to 4.18.2  # draft PR (use --include-drafts to include)\n",
 		"skip #12 [major] Bump react from 17.0.2 to 18.0.0  # change-kind \"major\" not in --change-kind allow-list\n",
@@ -187,7 +187,7 @@ func TestPlanOutputFileWritesPlanAndHint(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile() error = %v", err)
 	}
-	if !strings.HasPrefix(string(content), "repo owner/repo\n") || !strings.Contains(string(content), "pick #13 [ci]") {
+	if !strings.HasPrefix(string(content), "repo github.com/owner/repo\n") || !strings.Contains(string(content), "pick #13 [ci]") {
 		t.Fatalf("plan file content unexpected:\n%s", content)
 	}
 }
@@ -195,12 +195,12 @@ func TestPlanOutputFileWritesPlanAndHint(t *testing.T) {
 func TestPlanOutputResolvesRepoWhenNotGiven(t *testing.T) {
 	t.Parallel()
 
-	resolver := &fakeRepoResolver{repo: "owner/inferred"}
+	resolver := &fakeRepoResolver{repo: "ghe.example.com/owner/inferred"}
 	run := runWithDeps(t, commandDeps{lister: planFileFixture(), resolver: resolver}, "", "plan", "-o", "-")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
 	}
-	if !strings.HasPrefix(run.stdout, "repo owner/inferred\n") {
+	if !strings.HasPrefix(run.stdout, "repo ghe.example.com/owner/inferred\n") {
 		t.Fatalf("stdout = %q, want resolved repo line", run.stdout)
 	}
 	if resolver.calls != 1 {
@@ -467,7 +467,7 @@ func TestExecutePlanFileExecutesPickedPR(t *testing.T) {
 	if resolver.calls != 1 {
 		t.Fatalf("ResolveRepo() calls = %d, want 1", resolver.calls)
 	}
-	assertAllReposEqual(t, operator.mergedRepos, "owner/repo")
+	assertAllReposEqual(t, operator.mergedRepos, "github.com/owner/repo")
 }
 
 func TestExecutePlanFileReadsStdin(t *testing.T) {
@@ -495,7 +495,7 @@ func TestExecutePlanFileErrors(t *testing.T) {
 		{
 			name: "repo mismatch",
 			args: []string{"--repo", "other/repo", "execute", "--plan", validPlan},
-			want: "plan file is for owner/repo but the target repository is other/repo",
+			want: "plan file is for owner/repo but the target repository is github.com/other/repo",
 		},
 		{
 			name: "filter flag",
@@ -678,27 +678,71 @@ func TestExecuteEditNoPicksIsNoOp(t *testing.T) {
 	assertOperatorUnused(t, operator)
 }
 
-func TestSameRepo(t *testing.T) {
+func TestPlanFileRepoLineMustMatchTheTargetRepository(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		left, right string
-		want        bool
-	}{
-		{left: "owner/repo", right: "owner/repo", want: true},
-		{left: "Owner/Repo", right: "owner/repo", want: true},
-		{left: "github.com/owner/repo", right: "owner/repo", want: true},
-		{left: "github.com/owner/repo", right: "GITHUB.COM/owner/repo/", want: true},
-		{left: "github.com/owner/repo", right: "ghe.example.com/owner/repo", want: false},
-		{left: "owner/repo", right: "owner/other", want: false},
-		{left: "repo", right: "owner/repo", want: false},
-		{left: "", right: "", want: false},
-	}
-
-	for _, test := range tests {
-		if got := sameRepo(test.left, test.right); got != test.want {
-			t.Errorf("sameRepo(%q, %q) = %v, want %v", test.left, test.right, got, test.want)
+	ghes := func(name string) string {
+		if name == "GH_HOST" {
+			return "ghes.example.com"
 		}
+		return ""
+	}
+	tests := []struct {
+		name     string
+		repoLine string
+		args     []string
+		getenv   func(string) string
+		mismatch string
+	}{
+		{name: "same bare form", repoLine: "repo owner/repo", args: []string{"--repo", "owner/repo"}},
+		{name: "case differs", repoLine: "repo Owner/Repo", args: []string{"--repo", "owner/repo"}},
+		{name: "host-qualified line, bare target", repoLine: "repo github.com/owner/repo", args: []string{"--repo", "owner/repo"}},
+		{name: "host-qualified line, target host differs in case", repoLine: "repo GITHUB.COM/owner/repo", args: []string{"--repo", "github.com/Owner/Repo"}},
+		{name: "bare line matches any host on owner and name", repoLine: "repo owner/repo", args: []string{"--repo", "ghe.example.com/owner/repo"}},
+		{name: "host-qualified line on the GH_HOST host", repoLine: "repo ghes.example.com/owner/repo", args: []string{"--repo", "owner/repo"}, getenv: ghes},
+		{name: "inferred repository", repoLine: "repo github.com/owner/repo"},
+		{
+			name:     "host differs",
+			repoLine: "repo github.com/owner/repo",
+			args:     []string{"--repo", "ghe.example.com/owner/repo"},
+			mismatch: "plan file is for github.com/owner/repo but the target repository is ghe.example.com/owner/repo",
+		},
+		{
+			name:     "host-qualified line, bare target on github.com",
+			repoLine: "repo ghes.example.com/owner/repo",
+			args:     []string{"--repo", "owner/repo"},
+			mismatch: "plan file is for ghes.example.com/owner/repo but the target repository is github.com/owner/repo",
+		},
+		{
+			name:     "name differs",
+			repoLine: "repo owner/other",
+			args:     []string{"--repo", "owner/repo"},
+			mismatch: "plan file is for owner/other but the target repository is github.com/owner/repo; rerun with --repo owner/other",
+		},
+		{
+			name:     "unparseable repo line",
+			repoLine: "repo a/b/c/d",
+			args:     []string{"--repo", "owner/repo"},
+			mismatch: "plan file is for a/b/c/d but the target repository is github.com/owner/repo",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			path := writeTestPlan(t, test.repoLine, "pick #10")
+			deps := commandDeps{lister: planFileFixture(), operator: &fakeExecuteOperator{}, resolver: &fakeRepoResolver{repo: "owner/repo"}, getenv: test.getenv}
+			run := runWithDeps(t, deps, "", append(test.args, "execute", "--plan", path, "--dry-run")...)
+			if test.mismatch == "" {
+				if run.err != nil {
+					t.Fatalf("Execute() error = %v", run.err)
+				}
+				return
+			}
+			if run.err == nil || !strings.Contains(run.err.Error(), test.mismatch) {
+				t.Fatalf("error = %v, want %q", run.err, test.mismatch)
+			}
+		})
 	}
 }
 

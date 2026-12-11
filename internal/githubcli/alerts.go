@@ -7,7 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // DependabotAlert is an open Dependabot security alert.
@@ -22,11 +23,12 @@ const alertsJQ = ".[] | {ecosystem: .dependency.package.ecosystem, package: .dep
 // ListOpenDependabotAlerts returns the repository's open Dependabot alerts. Reading alerts needs
 // access to them, so callers should expect permission errors for repositories the user does not
 // administer.
-func (c *client) ListOpenDependabotAlerts(ctx context.Context, repo string) ([]DependabotAlert, error) {
-	args, err := dependabotAlertsArgs(repo)
+func (c *client) ListOpenDependabotAlerts(ctx context.Context, repository repo.Repository) ([]DependabotAlert, error) {
+	args, err := apiArgs(repository, "dependabot/alerts?state=open&per_page=100")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing Dependabot alerts: %w", err)
 	}
+	args = append(args, "--paginate", "--jq", alertsJQ)
 
 	output, err := c.exec.Run(ctx, args...)
 	if err != nil {
@@ -44,19 +46,5 @@ func (c *client) ListOpenDependabotAlerts(ctx context.Context, repo string) ([]D
 			return nil, fmt.Errorf("decoding Dependabot alerts: %w", err)
 		}
 		alerts = append(alerts, alert)
-	}
-}
-
-func dependabotAlertsArgs(repo string) ([]string, error) {
-	const query = "dependabot/alerts?state=open&per_page=100"
-
-	switch strings.Count(repo, "/") {
-	case 1:
-		return []string{"api", "repos/" + repo + "/" + query, "--paginate", "--jq", alertsJQ}, nil
-	case 2:
-		parts := strings.SplitN(repo, "/", 3)
-		return []string{"api", "repos/" + parts[1] + "/" + parts[2] + "/" + query, "--hostname", parts[0], "--paginate", "--jq", alertsJQ}, nil
-	default:
-		return nil, errRepoFormat
 	}
 }

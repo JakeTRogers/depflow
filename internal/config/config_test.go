@@ -6,16 +6,20 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
+
+var tool = repo.MustParse("git.example.com/acme/tool", "")
 
 func TestPreferencesRoundTrip(t *testing.T) {
 	t.Setenv("DEPFLOW_MERGE_METHOD", "rebase")
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	err := Update(path, func(document *Document) error {
-		if err := document.Set("", MergeMethod, "squash"); err != nil {
+		if err := document.Set(repo.Repository{}, MergeMethod, "squash"); err != nil {
 			return err
 		}
-		return document.Set("git.example.com/Acme/Tool", MergeMethod, "merge")
+		return document.Set(repo.MustParse("git.example.com/Acme/Tool", ""), MergeMethod, "merge")
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -27,29 +31,29 @@ func TestPreferencesRoundTrip(t *testing.T) {
 	if *document.MergeMethod != "squash" || *document.Repositories["git.example.com/acme/tool"].MergeMethod != "merge" {
 		t.Fatalf("wrong saved settings: %+v", document)
 	}
-	value, err := document.Resolve("git.example.com/acme/tool", "", false)
+	value, err := document.Resolve(tool, "", false)
 	if err != nil || value.Value != "rebase" || value.Source != "DEPFLOW_MERGE_METHOD" {
 		t.Fatalf("environment resolution = %+v, %v", value, err)
 	}
-	value, err = document.Resolve("git.example.com/acme/tool", "squash", true)
+	value, err = document.Resolve(tool, "squash", true)
 	if err != nil || value.Value != "squash" || value.Source != "--merge-method" {
 		t.Fatalf("flag resolution = %+v, %v", value, err)
 	}
 	if err := os.Unsetenv("DEPFLOW_MERGE_METHOD"); err != nil {
 		t.Fatal(err)
 	}
-	value, err = document.Resolve("git.example.com/acme/tool", "", false)
+	value, err = document.Resolve(tool, "", false)
 	if err != nil || value.Value != "merge" || !strings.Contains(value.Source, "repository") {
 		t.Fatalf("repo resolution = %+v, %v", value, err)
 	}
-	if err := Update(path, func(document *Document) error { return document.Reset("git.example.com/acme/tool", MergeMethod) }); err != nil {
+	if err := Update(path, func(document *Document) error { return document.Reset(tool, MergeMethod) }); err != nil {
 		t.Fatal(err)
 	}
 	document, err = Load(path, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err = document.Resolve("git.example.com/acme/tool", "", false)
+	value, err = document.Resolve(tool, "", false)
 	if err != nil || value.Value != "squash" || value.Source != "global preference" {
 		t.Fatalf("inheritance = %+v, %v", value, err)
 	}
@@ -88,6 +92,7 @@ func TestInvalidDocuments(t *testing.T) {
 		"version: 2", "merge-method: invalid", "merge-method: 42", "typo: squash", "[broken",
 		"repositories:\n  owner/repo:\n    merge-method: squash", "repositories:\n  github.com/owner/repo:\n    merge-method: wrong",
 		"repositories:\n  github.com/owner/repo:\n    typo: squash",
+		"repositories:\n  github.com/owner/..:\n    merge-method: squash",
 	} {
 		t.Run(data, func(t *testing.T) {
 			t.Parallel()
@@ -101,7 +106,7 @@ func TestInvalidDocuments(t *testing.T) {
 func TestUpdatePreservesOnFailure(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := Update(path, func(document *Document) error { return document.Set("", MergeMethod, "merge") }); err != nil {
+	if err := Update(path, func(document *Document) error { return document.Set(repo.Repository{}, MergeMethod, "merge") }); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(path)
@@ -126,7 +131,7 @@ func TestUpdatePreservesOnFailure(t *testing.T) {
 
 func TestConfigValidationAndDefaults(t *testing.T) {
 	t.Setenv("DEPFLOW_MERGE_METHOD", "")
-	if _, err := (Document{Version: 1}).Resolve("", "", false); err == nil {
+	if _, err := (Document{Version: 1}).Resolve(repo.Repository{}, "", false); err == nil {
 		t.Fatal("empty environment must be invalid")
 	}
 	if err := os.Unsetenv("DEPFLOW_MERGE_METHOD"); err != nil {
@@ -136,20 +141,17 @@ func TestConfigValidationAndDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	value, err := document.Resolve("", "", false)
+	value, err := document.Resolve(repo.Repository{}, "", false)
 	if err != nil || value.Value != "merge" || value.Source != "built-in default" {
 		t.Fatalf("%+v, %v", value, err)
 	}
-	if err := document.Set("", "bad", "merge"); err == nil {
+	if err := document.Set(repo.Repository{}, "bad", "merge"); err == nil {
 		t.Fatal("unknown key accepted")
 	}
-	if err := document.Set("bad", "merge-method", "merge"); err == nil {
-		t.Fatal("bad repo accepted")
-	}
-	if err := document.Reset("", "bad"); err == nil {
+	if err := document.Reset(repo.Repository{}, "bad"); err == nil {
 		t.Fatal("unknown reset key accepted")
 	}
-	if err := document.Reset("", ""); err != nil {
+	if err := document.Reset(repo.Repository{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	path, err := Path(filepath.Join(t.TempDir(), "config.yaml"))
@@ -170,10 +172,5 @@ func TestConfigValidationAndDefaults(t *testing.T) {
 	}
 	if _, err := Load(path, false); err == nil {
 		t.Fatal("bad file accepted")
-	}
-	for _, repo := range []string{"bad", "https://github.com/acme/tool", "github.com/acme/..", "github.com/acme/."} {
-		if _, err := CanonicalRepo(repo); err == nil {
-			t.Fatalf("bad repo accepted: %s", repo)
-		}
 	}
 }

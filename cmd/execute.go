@@ -1,19 +1,17 @@
 package cmd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/executor"
-	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/progress"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 )
 
@@ -60,12 +58,16 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err := validateExecuteOptions(execOpts); err != nil {
 				return err
 			}
+			target, err := targetRepository(deps, opts)
+			if err != nil {
+				return err
+			}
 			document, _, err := loadPreferences(opts)
 			if err != nil {
 				return err
 			}
 			execOpts.preferences = document
-			if _, err := document.Resolve("", execOpts.mergeMethod, cmd.Flags().Changed("merge-method")); err != nil {
+			if _, err := document.Resolve(repo.Repository{}, execOpts.mergeMethod, cmd.Flags().Changed("merge-method")); err != nil {
 				return err
 			}
 
@@ -73,11 +75,11 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				if err := rejectFilterFlagsWithPlanFile(cmd); err != nil {
 					return err
 				}
-				res, repo, err := planFromFile(cmd, deps, opts, execOpts.planPath)
+				res, repository, err := planFromFile(cmd, deps, opts, target, execOpts.planPath)
 				if err != nil {
 					return err
 				}
-				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repo, true)
+				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repository, true)
 			}
 
 			changeKinds, err := parseChangeKinds(execOpts.changeKind)
@@ -86,14 +88,14 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			}
 
 			if execOpts.edit {
-				res, repo, ok, err := planFromEditor(cmd, deps, opts, changeKinds, execOpts.includeDrafts)
+				res, repository, ok, err := planFromEditor(cmd, deps, opts, target, changeKinds, execOpts.includeDrafts)
 				if err != nil || !ok {
 					return err
 				}
-				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repo, false)
+				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repository, false)
 			}
 
-			prs, err := discoverDependabotPRs(cmd.Context(), deps, opts)
+			prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}
@@ -135,7 +137,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				}
 			}
 
-			return runPlan(cmd, deps, opts, execOpts, plan, "")
+			return runPlan(cmd, deps, opts, execOpts, plan, target)
 		},
 	}
 
@@ -166,7 +168,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 
 // runResolvedPlanFile reports what changed since a plan file was written, then dry-runs or
 // executes it in file order.
-func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, res planFileResolution, repo string, reportUnlisted bool) error {
+func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, res planFileResolution, repository repo.Repository, reportUnlisted bool) error {
 	out := cmd.OutOrStdout()
 	if err := writePlanFileNotices(out, res, reportUnlisted); err != nil {
 		return err
@@ -185,24 +187,25 @@ func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOpti
 		if err := printPlanOrder(out, fmt.Sprintf(dryRunHeaderFormat, len(res.plan.Items)), res.plan); err != nil {
 			return err
 		}
-		_, _, err := prepareMerge(cmd, deps, opts, execOpts, res.plan, repo)
+		_, _, err := prepareMerge(cmd, deps, execOpts, res.plan, repository)
 		return err
 	}
 	if err := printPlanOrder(out, fmt.Sprintf("Processing %d PR(s) in this order:\n", len(res.plan.Items)), res.plan); err != nil {
 		return err
 	}
 
-	return runPlan(cmd, deps, opts, execOpts, res.plan, repo)
+	return runPlan(cmd, deps, opts, execOpts, res.plan, repository)
 }
 
-// runPlan dry-runs or executes plan. An empty repo is resolved only when executing.
-func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, plan planner.Plan, repo string) error {
+// runPlan dry-runs or executes plan against target. A zero target is resolved only once there is
+// a plan to run.
+func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, plan planner.Plan, target repo.Repository) error {
 	if execOpts.dryRun {
 		if err := printDryRun(cmd.OutOrStdout(), plan); err != nil {
 			return err
 		}
 	}
-	method, repo, err := prepareMerge(cmd, deps, opts, execOpts, plan, repo)
+	method, repository, err := prepareMerge(cmd, deps, execOpts, plan, target)
 	if err != nil || execOpts.dryRun {
 		return err
 	}
@@ -226,7 +229,7 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 	verbosity := progress.FromCount(opts.verbosity)
 	log := progress.NewLogger(ui.LogWriter(), verbosity)
 
-	result, err := executor.Run(cmd.Context(), deps.operator, plan, repo, cfg, log, ui)
+	result, err := executor.Run(cmd.Context(), deps.operator, plan, repository, cfg, log, ui)
 
 	ui.Stop()
 	resume, notAttempted := resumeItems(plan, result)
@@ -237,7 +240,7 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 		return printErr
 	}
 	if err != nil && len(resume) > 0 && deps.resumeDir != "" {
-		if resumeErr := writeResumePlan(cmd, deps, resume, result, repo); resumeErr != nil {
+		if resumeErr := writeResumePlan(cmd, deps, resume, result, repository); resumeErr != nil {
 			return errors.Join(err, resumeErr)
 		}
 	}
@@ -272,32 +275,6 @@ func validateExecuteOptions(opts *executeOptions) error {
 	}
 
 	return nil
-}
-
-func resolveRepo(ctx context.Context, deps commandDeps, repo string) (string, error) {
-	if strings.TrimSpace(repo) != "" {
-		return repo, nil
-	}
-
-	if deps.resolver == nil {
-		return "", errors.New("resolving current repository: no repository resolver configured; " + rerunWithRepoHint(""))
-	}
-
-	resolvedRepo, err := deps.resolver.ResolveRepo(ctx)
-	if errors.Is(err, githubcli.ErrAuthRequired) {
-		// --repo cannot help when gh is not logged in; gh's own message says how to log in.
-		return "", fmt.Errorf("resolving current repository: %w", err)
-	}
-	if err != nil {
-		return "", fmt.Errorf("resolving current repository: %w; %s", err, rerunWithRepoHint(""))
-	}
-
-	resolvedRepo = strings.TrimSpace(resolvedRepo)
-	if resolvedRepo == "" {
-		return "", errors.New("resolving current repository: gh did not return a repository; " + rerunWithRepoHint(""))
-	}
-
-	return resolvedRepo, nil
 }
 
 const dryRunHeaderFormat = "Dry run: %d PR(s) would be processed in this order:\n\n"

@@ -16,7 +16,11 @@ import (
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
+
+// testRepo is the repository every executor test runs against.
+var testRepo = repo.MustParse("owner/repo", repo.DefaultHost)
 
 func TestMain(m *testing.M) {
 	sleepFunc = func(context.Context, time.Duration) error { return nil }
@@ -49,7 +53,7 @@ type fakeOperator struct {
 	compareCalls   int
 }
 
-func (f *fakeOperator) ViewPullRequest(_ context.Context, _ string, number int) (githubcli.PRDetail, error) {
+func (f *fakeOperator) ViewPullRequest(_ context.Context, _ repo.Repository, number int) (githubcli.PRDetail, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -69,7 +73,7 @@ func (f *fakeOperator) ViewPullRequest(_ context.Context, _ string, number int) 
 	return result, nil
 }
 
-func (f *fakeOperator) MergePullRequest(_ context.Context, _ string, number int, admin bool, method, headSHA string) error {
+func (f *fakeOperator) MergePullRequest(_ context.Context, _ repo.Repository, number int, admin bool, method, headSHA string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -84,7 +88,7 @@ func (f *fakeOperator) MergePullRequest(_ context.Context, _ string, number int,
 	return nil
 }
 
-func (f *fakeOperator) CheckMergeAllowed(context.Context, string, int, string) error {
+func (f *fakeOperator) CheckMergeAllowed(context.Context, repo.Repository, int, string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(f.policyErrors) == 0 {
@@ -95,7 +99,7 @@ func (f *fakeOperator) CheckMergeAllowed(context.Context, string, int, string) e
 	return err
 }
 
-func (f *fakeOperator) ApprovePullRequest(_ context.Context, _ string, number int) error {
+func (f *fakeOperator) ApprovePullRequest(_ context.Context, _ repo.Repository, number int) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -107,7 +111,7 @@ func (f *fakeOperator) ApprovePullRequest(_ context.Context, _ string, number in
 	return nil
 }
 
-func (f *fakeOperator) CommentOnPR(_ context.Context, _ string, number int, body string) error {
+func (f *fakeOperator) CommentOnPR(_ context.Context, _ repo.Repository, number int, body string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -118,7 +122,7 @@ func (f *fakeOperator) CommentOnPR(_ context.Context, _ string, number int, body
 	return nil
 }
 
-func (f *fakeOperator) ListWorkflowRuns(_ context.Context, _ string, branch string) ([]githubcli.WorkflowRun, error) {
+func (f *fakeOperator) ListWorkflowRuns(_ context.Context, _ repo.Repository, branch string) ([]githubcli.WorkflowRun, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -131,7 +135,7 @@ func (f *fakeOperator) ListWorkflowRuns(_ context.Context, _ string, branch stri
 	return result, nil
 }
 
-func (f *fakeOperator) CompareBranches(_ context.Context, _ string, _ string, _ string) (githubcli.BranchComparison, error) {
+func (f *fakeOperator) CompareBranches(_ context.Context, _ repo.Repository, _ string, _ string) (githubcli.BranchComparison, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -174,7 +178,7 @@ func TestMergePolicyChanges(t *testing.T) {
 			policyErrors = []error{nil, policyErr}
 		}
 		op := &fakeOperator{viewResults: map[int][]githubcli.PRDetail{1: {detail, detail, detail}}, compareResults: []githubcli.BranchComparison{{}, {}}, policyErrors: policyErrors}
-		_, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}), "owner/repo", testConfig(), nil, nil)
+		_, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}), testRepo, testConfig(), nil, nil)
 		if !errors.Is(err, policyErr) || len(op.approveCalls) != 0 || len(op.mergeCalls) != 0 || len(op.commentCalls) != 0 {
 			t.Fatalf("afterWait=%v: %v, %+v", afterWait, err, op)
 		}
@@ -194,7 +198,7 @@ func TestMergeMethodsPostMergeCI(t *testing.T) {
 			}, compareResults: []githubcli.BranchComparison{{}, {}, {}, {}}, runResults: map[string][][]githubcli.WorkflowRun{"main": {{{Name: "CI", Status: "completed", Conclusion: "failure", HeadSHA: "old-pr-head"}, {Name: "CI", Status: "completed", Conclusion: "success", HeadSHA: sha}}}}}
 			cfg := testConfig()
 			cfg.MergeMethod = method
-			result, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}, dependabot.PR{Number: 2}), "owner/repo", cfg, nil, nil)
+			result, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}, dependabot.PR{Number: 2}), testRepo, cfg, nil, nil)
 			if err != nil || len(result.Merged()) != 2 || strings.Join(op.mergeMethods, ",") != method+","+method {
 				t.Fatalf("%+v, %v, methods=%v", result, err, op.mergeMethods)
 			}
@@ -487,7 +491,7 @@ func TestRun(t *testing.T) {
 			t.Parallel()
 
 			ctx := context.Background()
-			result, err := Run(ctx, tc.op, tc.plan, "owner/repo", testConfig(), testLogger(), nopProgress{})
+			result, err := Run(ctx, tc.op, tc.plan, testRepo, testConfig(), testLogger(), nopProgress{})
 
 			if tc.wantErr && err == nil {
 				t.Fatal("expected error, got nil")
@@ -625,7 +629,7 @@ func TestRunPostMergeDelayHonorsContextCancellation(t *testing.T) {
 		cancel()
 	}()
 
-	result, err := Run(ctx, op, plan, "owner/repo", testConfig(), testLogger(), nopProgress{})
+	result, err := Run(ctx, op, plan, testRepo, testConfig(), testLogger(), nopProgress{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error: got %v, want %v", err, context.Canceled)
 	}
@@ -666,7 +670,7 @@ func TestRunNilLoggerUsesNoopLogger(t *testing.T) {
 		viewErrors:    map[int]error{},
 	}
 
-	result, err := Run(context.Background(), op, plan, "owner/repo", testConfig(), nil, nil)
+	result, err := Run(context.Background(), op, plan, testRepo, testConfig(), nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -708,7 +712,7 @@ func TestRunAdminOverrideContinuesAfterFailedChecks(t *testing.T) {
 	cfg := testConfig()
 	cfg.Admin = true
 
-	result, err := Run(context.Background(), op, plan, "owner/repo", cfg, log, nopProgress{})
+	result, err := Run(context.Background(), op, plan, testRepo, cfg, log, nopProgress{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -789,7 +793,7 @@ func TestRunProgressUpdates(t *testing.T) {
 	}
 
 	spy := &spyProgress{}
-	result, err := Run(context.Background(), op, plan, "owner/repo", testConfig(), testLogger(), spy)
+	result, err := Run(context.Background(), op, plan, testRepo, testConfig(), testLogger(), spy)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -866,7 +870,7 @@ func TestRunPostMergeFailureMarksMergedPRFailed(t *testing.T) {
 		viewErrors:    map[int]error{},
 	}
 
-	result, err := Run(context.Background(), op, plan, "owner/repo", testConfig(), testLogger(), nopProgress{})
+	result, err := Run(context.Background(), op, plan, testRepo, testConfig(), testLogger(), nopProgress{})
 	if !errors.Is(err, ErrExecutionFailed) {
 		t.Fatalf("error: got %v, want %v", err, ErrExecutionFailed)
 	}
@@ -929,7 +933,7 @@ func TestRunRecordedDurationIncludesPostMergeWait(t *testing.T) {
 	cfg := testConfig()
 	cfg.PollInterval = 20 * time.Millisecond
 
-	result, err := Run(context.Background(), op, plan, "owner/repo", cfg, testLogger(), nopProgress{})
+	result, err := Run(context.Background(), op, plan, testRepo, cfg, testLogger(), nopProgress{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -950,7 +954,7 @@ func TestRunPinsVerifiedHeadCommit(t *testing.T) {
 	detail := githubcli.PRDetail{Number: 1, State: "OPEN", Mergeable: "MERGEABLE", HeadRefName: "branch", HeadRefOid: "sha-verified", BaseRefName: "main", StatusCheckRollup: []githubcli.StatusCheck{{Name: "ci", Conclusion: "success"}}}
 	op := &fakeOperator{viewResults: map[int][]githubcli.PRDetail{1: {detail, detail, detail}}, compareResults: []githubcli.BranchComparison{{}, {}}}
 
-	result, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}), "owner/repo", testConfig(), nil, nil)
+	result, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}), testRepo, testConfig(), nil, nil)
 	if err != nil || len(result.Merged()) != 1 {
 		t.Fatalf("Run() = %+v, %v", result, err)
 	}
@@ -967,7 +971,7 @@ func TestRunStopsWhenHeadChangesAfterChecks(t *testing.T) {
 	moved.HeadRefOid = "sha-pushed-later"
 	op := &fakeOperator{viewResults: map[int][]githubcli.PRDetail{1: {verified, verified, moved}}, compareResults: []githubcli.BranchComparison{{}, {}}}
 
-	result, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}), "owner/repo", testConfig(), nil, nil)
+	result, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}), testRepo, testConfig(), nil, nil)
 	if !errors.Is(err, ErrHeadChanged) {
 		t.Fatalf("error = %v, want %v", err, ErrHeadChanged)
 	}
@@ -1000,7 +1004,7 @@ func TestRunSkipFailedSetsAsidePRLocalFailures(t *testing.T) {
 	cfg := testConfig()
 	cfg.SkipFailed = true
 
-	result, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}, dependabot.PR{Number: 2}, dependabot.PR{Number: 3}), "owner/repo", cfg, nil, nil)
+	result, err := Run(context.Background(), op, newTestPlan(dependabot.PR{Number: 1}, dependabot.PR{Number: 2}, dependabot.PR{Number: 3}), testRepo, cfg, nil, nil)
 	if !errors.Is(err, ErrExecutionFailed) || !strings.Contains(err.Error(), "2 PR(s) set aside after failing: #1, #3") {
 		t.Fatalf("error = %v, want set-aside summary", err)
 	}
@@ -1038,7 +1042,7 @@ func TestRunSkipFailedStillStopsOnOtherFailures(t *testing.T) {
 			compareResults: []githubcli.BranchComparison{{}, {}, {}, {}},
 			approveErrors:  map[int]error{1: approveErr},
 		}
-		_, err := Run(context.Background(), op, plan, "owner/repo", cfg, nil, nil)
+		_, err := Run(context.Background(), op, plan, testRepo, cfg, nil, nil)
 		if !errors.Is(err, approveErr) || fmt.Sprint(op.approveCalls) != "[1]" {
 			t.Fatalf("error = %v, approvals = %v; want stop at #1", err, op.approveCalls)
 		}
@@ -1052,7 +1056,7 @@ func TestRunSkipFailedStillStopsOnOtherFailures(t *testing.T) {
 			compareResults: []githubcli.BranchComparison{{}, {}, {}, {}},
 			runResults:     map[string][][]githubcli.WorkflowRun{"main": {{{Name: "CI", Event: "push", Status: "completed", Conclusion: "failure", HeadSHA: "sha-1"}}}},
 		}
-		result, err := Run(context.Background(), op, plan, "owner/repo", cfg, nil, nil)
+		result, err := Run(context.Background(), op, plan, testRepo, cfg, nil, nil)
 		if !errors.Is(err, ErrExecutionFailed) || len(result.Processed) != 1 {
 			t.Fatalf("error = %v, processed = %d; want stop after #1", err, len(result.Processed))
 		}

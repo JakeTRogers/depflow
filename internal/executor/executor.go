@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // sleepFunc is a package-level variable so tests can replace the post-merge delay.
@@ -29,13 +30,13 @@ var sleepFunc = func(ctx context.Context, delay time.Duration) error {
 
 // Operator combines all GitHub operations needed by the executor.
 type Operator interface {
-	ViewPullRequest(ctx context.Context, repo string, number int) (githubcli.PRDetail, error)
-	ApprovePullRequest(ctx context.Context, repo string, number int) error
-	MergePullRequest(ctx context.Context, repo string, number int, admin bool, method, headSHA string) error
-	CheckMergeAllowed(ctx context.Context, repo string, number int, method string) error
-	CommentOnPR(ctx context.Context, repo string, number int, body string) error
-	ListWorkflowRuns(ctx context.Context, repo string, branch string) ([]githubcli.WorkflowRun, error)
-	CompareBranches(ctx context.Context, repo string, base string, head string) (githubcli.BranchComparison, error)
+	ViewPullRequest(ctx context.Context, repo repo.Repository, number int) (githubcli.PRDetail, error)
+	ApprovePullRequest(ctx context.Context, repo repo.Repository, number int) error
+	MergePullRequest(ctx context.Context, repo repo.Repository, number int, admin bool, method, headSHA string) error
+	CheckMergeAllowed(ctx context.Context, repo repo.Repository, number int, method string) error
+	CommentOnPR(ctx context.Context, repo repo.Repository, number int, body string) error
+	ListWorkflowRuns(ctx context.Context, repo repo.Repository, branch string) ([]githubcli.WorkflowRun, error)
+	CompareBranches(ctx context.Context, repo repo.Repository, base string, head string) (githubcli.BranchComparison, error)
 }
 
 // Progress provides status updates for a progress indicator.
@@ -145,7 +146,7 @@ func executionFailure(number int, err error) error {
 
 // Run processes each PR in plan order: update -> wait CI -> merge -> wait post-merge CI.
 // It stops on the first failure and returns all results up to that point.
-func Run(ctx context.Context, op Operator, plan planner.Plan, repo string, cfg Config, log *slog.Logger, progress Progress) (*Result, error) {
+func Run(ctx context.Context, op Operator, plan planner.Plan, repo repo.Repository, cfg Config, log *slog.Logger, progress Progress) (*Result, error) {
 	if cfg.MergeMethod == "" {
 		cfg.MergeMethod = "merge"
 	}

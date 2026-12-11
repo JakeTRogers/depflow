@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -28,9 +29,9 @@ type fakeLister struct {
 	commitRepos    []string
 }
 
-func (f *fakeLister) FirstCommitMessages(_ context.Context, repo string, numbers []int) (map[int]string, error) {
+func (f *fakeLister) FirstCommitMessages(_ context.Context, repository repo.Repository, numbers []int) (map[int]string, error) {
 	f.commitCalls = append(f.commitCalls, append([]int(nil), numbers...))
-	f.commitRepos = append(f.commitRepos, repo)
+	f.commitRepos = append(f.commitRepos, repository.String())
 	if f.commitErr != nil {
 		return nil, f.commitErr
 	}
@@ -43,8 +44,8 @@ func (f *fakeLister) FirstCommitMessages(_ context.Context, repo string, numbers
 	return messages, nil
 }
 
-func (f *fakeLister) ListOpenPullRequests(_ context.Context, repo string, limit int) ([]githubcli.PullRequest, error) {
-	f.repo = repo
+func (f *fakeLister) ListOpenPullRequests(_ context.Context, repository repo.Repository, limit int) ([]githubcli.PullRequest, error) {
+	f.repo = repository.String()
 	f.limit = limit
 	f.limits = append(f.limits, limit)
 	if f.err != nil {
@@ -117,8 +118,8 @@ func TestScanCommandFiltersDependabotPRs(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
-	if lister.repo != "owner/repo" {
-		t.Fatalf("repo = %q, want owner/repo", lister.repo)
+	if lister.repo != "github.com/owner/repo" {
+		t.Fatalf("repo = %q, want github.com/owner/repo", lister.repo)
 	}
 	if lister.limit < 25 {
 		t.Fatalf("limit = %d, want at least 25", lister.limit)
@@ -713,6 +714,50 @@ func TestRepoHintOmittedForAuthFailures(t *testing.T) {
 			}
 			if got := strings.Contains(run.err.Error(), rerunWithRepoFlagHint); got != test.wantHint {
 				t.Fatalf("error = %q, hint present = %v, want %v", run.err, got, test.wantHint)
+			}
+		})
+	}
+}
+
+// cancellingResolver cancels the run while gh repo view runs. gh, killed by the cancellation,
+// reports only how it exited.
+type cancellingResolver struct {
+	cancel context.CancelFunc
+}
+
+func (r cancellingResolver) ResolveRepo(context.Context) (repo.Repository, error) {
+	r.cancel()
+	return repo.Repository{}, errors.New("resolving repository: signal: killed")
+}
+
+func TestCancelledRepoResolutionOmitsTheRepoHint(t *testing.T) {
+	t.Parallel()
+
+	plan := writeTestPlan(t, "repo github.com/owner/repo", "pick #10")
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "execute --plan", args: []string{"execute", "--plan", plan}},
+		{name: "execute --dry-run", args: []string{"execute", "--dry-run"}},
+		{name: "plan -o", args: []string{"plan", "-o", "-"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			cmd := newRootCommand(commandDeps{lister: planFileFixture(), resolver: cancellingResolver{cancel: cancel}})
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs(test.args)
+			err := cmd.ExecuteContext(ctx)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("error = %v, want context.Canceled", err)
+			}
+			if strings.Contains(err.Error(), "--repo") {
+				t.Fatalf("error = %q, want no --repo hint for a cancelled run", err)
 			}
 		})
 	}

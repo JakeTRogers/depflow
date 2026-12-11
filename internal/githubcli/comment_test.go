@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestCommentOnPR(t *testing.T) {
@@ -14,7 +16,7 @@ func TestCommentOnPR(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.CommentOnPR(context.Background(), "", 42, "test comment")
+	err := client.CommentOnPR(context.Background(), repo.Repository{}, 42, "test comment")
 	if err != nil {
 		t.Fatalf("CommentOnPR() error = %v", err)
 	}
@@ -40,7 +42,7 @@ func TestCommentOnPRWithRepo(t *testing.T) {
 	executor := &stubExecutor{}
 	client := newClient(executor)
 
-	err := client.CommentOnPR(context.Background(), "owner/repo", 42, "@dependabot rebase")
+	err := client.CommentOnPR(context.Background(), ownerRepo, 42, "@dependabot rebase")
 	if err != nil {
 		t.Fatalf("CommentOnPR() error = %v", err)
 	}
@@ -52,7 +54,7 @@ func TestCommentOnPRWithRepo(t *testing.T) {
 		"--body",
 		"@dependabot rebase",
 		"--repo",
-		"owner/repo",
+		"github.com/owner/repo",
 	}
 	if len(executor.calls) != 1 {
 		t.Fatalf("len(calls) = %d, want 1", len(executor.calls))
@@ -67,7 +69,7 @@ func TestCommentOnPRWrapsErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{err: errors.New("boom")})
 
-	err := client.CommentOnPR(context.Background(), "", 42, "test")
+	err := client.CommentOnPR(context.Background(), repo.Repository{}, 42, "test")
 	if err == nil {
 		t.Fatal("CommentOnPR() error = nil, want non-nil")
 	}

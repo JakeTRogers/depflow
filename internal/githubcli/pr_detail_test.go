@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 func TestViewPullRequest(t *testing.T) {
@@ -23,7 +25,7 @@ func TestViewPullRequest(t *testing.T) {
 	}`)}
 	client := newClient(executor)
 
-	detail, err := client.ViewPullRequest(context.Background(), "owner/repo", 42)
+	detail, err := client.ViewPullRequest(context.Background(), ownerRepo, 42)
 	if err != nil {
 		t.Fatalf("ViewPullRequest() error = %v", err)
 	}
@@ -54,7 +56,7 @@ func TestViewPullRequest(t *testing.T) {
 		"--json",
 		"number,title,state,mergeable,mergeCommit,headRefName,headRefOid,baseRefName,statusCheckRollup",
 		"--repo",
-		"owner/repo",
+		"github.com/owner/repo",
 	}
 	if len(executor.calls) != 1 {
 		t.Fatalf("len(calls) = %d, want 1", len(executor.calls))
@@ -69,7 +71,7 @@ func TestViewPullRequestWrapsExecutionErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{err: errors.New("boom")})
 
-	_, err := client.ViewPullRequest(context.Background(), "", 42)
+	_, err := client.ViewPullRequest(context.Background(), repo.Repository{}, 42)
 	if err == nil {
 		t.Fatal("ViewPullRequest() error = nil, want non-nil")
 	}
@@ -86,7 +88,7 @@ func TestViewPullRequestWrapsJSONErrors(t *testing.T) {
 
 	client := newClient(&stubExecutor{output: []byte(`{`)})
 
-	_, err := client.ViewPullRequest(context.Background(), "", 42)
+	_, err := client.ViewPullRequest(context.Background(), repo.Repository{}, 42)
 	if err == nil {
 		t.Fatal("ViewPullRequest() error = nil, want non-nil")
 	}

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // developmentCommitMessage is the first commit of a real Dependabot PR (JakeTRogers/testDependabot#48),
@@ -110,7 +111,7 @@ func TestDiscoveryStopsWhenCancelledWhileReadingCommitMetadata(t *testing.T) {
 	cancel()
 	lister := developmentPRFixture()
 	lister.commitErr = context.Canceled
-	_, err := discoverDependabotPRs(ctx, commandDeps{lister: lister}, &commandOptions{repo: "owner/repo", limit: defaultPullRequestLimit})
+	_, err := discoverDependabotPRs(ctx, commandDeps{lister: lister}, &commandOptions{repo: "owner/repo", limit: defaultPullRequestLimit}, repo.MustParse("owner/repo", repo.DefaultHost))
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
@@ -175,7 +176,7 @@ func TestDiscoveryReadsCommitMetadataFromThePullRequestsHost(t *testing.T) {
 			name:      "explicit --repo is kept",
 			args:      []string{"--repo", "owner/repo"},
 			url:       "https://ghe.example.com/owner/repo/pull/21",
-			wantRepos: []string{"owner/repo"},
+			wantRepos: []string{"github.com/owner/repo"},
 		},
 		{
 			name: "unparseable PR URL skips the request",

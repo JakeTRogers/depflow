@@ -161,7 +161,7 @@ depflow config path
 
 No scope flag means global settings; `--global` makes that explicit. `--repo [HOST/]OWNER/REPO` selects a repository without a network lookup. An unqualified owner/repo uses `GH_HOST` if set, otherwise `github.com`. `--local` asks `gh` for the current repository. These scope selectors are mutually exclusive. Global configuration commands and explicit `--repo` configuration work without `gh` installed or authenticated. They validate preference values but do not check whether a repository currently allows them.
 
-All scopes live in one user-owned file, never a file in the checkout. Repository keys are lowercase, host-qualified identities so GitHub.com and Enterprise repositories cannot share overrides accidentally. Execution uses the host from the repository URL returned by `gh`.
+All scopes live in one user-owned file, never a file in the checkout. Repository keys are lowercase, host-qualified identities so GitHub.com and Enterprise repositories cannot share overrides accidentally. Execution looks up the key for its target repository: `--repo` with the same `GH_HOST` rule, or, without `--repo`, the repository and host that `gh` infers.
 
 ```yaml
 version: 1
@@ -190,7 +190,7 @@ depflow execute --plan plan.txt
 ```
 
 ```text
-repo owner/repo
+repo github.com/owner/repo
 #
 # depflow plan, generated 2026-09-27T14:03:00Z
 # Lines run top to bottom; reorder them to change the order.
@@ -209,7 +209,7 @@ skip #40 [major] Bump foo from 1.4.0 to 2.0.0  # change-kind "major" not in --ch
 - PRs run in the order of their `pick` lines. The command and PR number control execution. The optional bucket records what the PR was when planned and is checked for drift (see below), while the title is informational; changing the bucket does not change execution order.
 - PRs held back only by the default `--change-kind` and draft filters, or cut by `--limit`, are listed as `skip` lines so you can include them. PRs removed by filters you pass explicitly (for example `--exclude-ecosystem npm-and-yarn` or `--change-kind patch`) are left out of the file.
 - Before anything is changed, every picked PR is checked against the currently open Dependabot PRs. Picks that aren't open Dependabot PRs (merged since the plan was written, or never from Dependabot) are reported under `Not processed` and skipped, so a stale or hand-edited plan can never merge anything else.
-- The `repo` line must match the target repository (`--repo`, or the one `gh` infers).
+- The `repo` line must match the target repository (`--repo`, or the one `gh` infers), host included. A `repo` line without a host, as in plan files from earlier versions, matches on owner and name alone.
 - When running a plan, depflow warns if a PR's bucket has changed since the plan was written. A pick that has become `[major]` (for example, Dependabot moved it to a new major version) is not processed and is reported under `Not processed`; change its bucket to `[major]` in the plan file to include it anyway. A `pick` line with no bucket is not checked. Plan files written before the `infra-sensitive` bucket was retired still run; their `[infra-sensitive]` picks show this warning.
 - When running a saved plan, depflow also reports how many open Dependabot PRs the file doesn't list. Those PRs are left alone.
 - The editor is `$VISUAL`, then `$EDITOR`, then `vi` (`notepad` on Windows). Exiting the editor with an error aborts. If the edited plan can't be parsed, depflow keeps the file and prints its path so you can fix it and rerun with `--plan`.
@@ -226,7 +226,7 @@ depflow 0.1.0 (linux/amd64)
 ## Global Flags
 
 - `--config PATH` — use an explicit YAML preferences file instead of the user default
-- `--repo [HOST/]OWNER/REPO` — target an explicit GitHub repository; if omitted, `gh` attempts to infer the current repository and `execute` resolves that repo before mutating operations
+- `--repo [HOST/]OWNER/REPO` — target an explicit GitHub repository; if omitted, `gh` attempts to infer the current repository and `execute` resolves that repo before mutating operations. A bare `OWNER/REPO` is on the host named by `GH_HOST` when it is set, otherwise on `github.com`, for every command and every GitHub request depflow makes, so all of a run's requests go to one host. On GitHub Enterprise Server, set `GH_HOST` or pass `--repo HOST/OWNER/REPO`: a bare `OWNER/REPO` no longer falls back to `gh`'s own default host, such as the only host you are logged in to.
 - `--limit N` — maximum number of eligible Dependabot pull requests to return after classification filtering (default: 100). Discovery expands the underlying open-PR query as needed, capped at 1000 pull requests, so PRs filtered out do not count against the limit. `plan` and `execute` keep the first N PRs in processing order and report how many more were cut; plan files list the cut PRs as `skip` lines. `scan` keeps the first N by PR number.
 - `-v, --verbose` — increase execute log verbosity (`-v` for info, `-vv` for debug, `-vvv` for trace)
 - `--ecosystem`, `--exclude-ecosystem`, `--dependency`, `--exclude-dependency`, `--dependency-type`, `--require-label`, `--exclude-label`, `--skip-grouped`, `--security-only` — see [Filtering](#filtering); shared by `scan`, `plan`, and `execute`

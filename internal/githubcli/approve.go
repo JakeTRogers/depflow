@@ -4,19 +4,19 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+
+	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
 // ApprovePullRequest submits an approval review for the PR.
-func (c *client) ApprovePullRequest(ctx context.Context, repo string, number int) error {
+func (c *client) ApprovePullRequest(ctx context.Context, repository repo.Repository, number int) error {
 	args := []string{
 		"pr",
 		"review",
 		strconv.Itoa(number),
 		"--approve",
 	}
-	if repo != "" {
-		args = append(args, "--repo", repo)
-	}
+	args = append(args, repository.RepoArgs()...)
 
 	if _, err := c.exec.Run(ctx, args...); err != nil {
 		return fmt.Errorf("approving pull request #%d: %w", number, err)
