@@ -268,7 +268,7 @@ func TestPrintResultShowTimingIncludesDuration(t *testing.T) {
 
 	result := &executor.Result{Processed: []executor.PRResult{{
 		Item:     planner.PlannedPR{PR: dependabot.PR{Number: 9, Title: "Bump foo"}},
-		Status:   "merged",
+		Outcome:  executor.OutcomeMerged,
 		Duration: 90 * time.Second,
 	}}}
 

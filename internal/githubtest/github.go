@@ -201,6 +201,13 @@ func (g *GitHub) Rebase(number int) {
 	g.pr(number).rebase()
 }
 
+// Close closes PR number without merging it.
+func (g *GitHub) Close(number int) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pr(number).State = "CLOSED"
+}
+
 // AdvanceBase lands a commit on base, so every open PR into it falls one more commit behind.
 func (g *GitHub) AdvanceBase(base string) {
 	g.mu.Lock()

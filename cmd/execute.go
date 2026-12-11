@@ -233,15 +233,15 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 	result, err := executor.Run(cmd.Context(), deps.operator, plan, repository, cfg, log, ui)
 
 	ui.Stop()
-	resume, notAttempted := resumeItems(plan, result)
+	setAside, notAttempted := result.Remaining(plan)
 	if printErr := printResult(cmd.OutOrStdout(), result, notAttempted, execOpts.showTiming); printErr != nil {
 		if err != nil {
 			return errors.Join(err, printErr)
 		}
 		return printErr
 	}
-	if err != nil && len(resume) > 0 && deps.resumeDir != "" {
-		if resumeErr := writeResumePlan(cmd, deps, resume, result, repository); resumeErr != nil {
+	if err != nil && len(setAside)+len(notAttempted) > 0 && deps.resumeDir != "" {
+		if resumeErr := writeResumePlan(cmd, deps, setAside, notAttempted, repository); resumeErr != nil {
 			return errors.Join(err, resumeErr)
 		}
 	}
@@ -307,7 +307,16 @@ func printPlanOrder(w io.Writer, header string, plan planner.Plan) error {
 	return nil
 }
 
-func printResult(w io.Writer, result *executor.Result, notAttempted []int, showTiming bool) error {
+// summaryOutcome is how the execution summary names outcome. A PR whose post-merge CI failed is
+// listed as failed, since the run stopped on it.
+func summaryOutcome(outcome executor.Outcome) string {
+	if outcome == executor.OutcomeMergedPostMergeCIFailed {
+		return string(executor.OutcomeFailed)
+	}
+	return string(outcome)
+}
+
+func printResult(w io.Writer, result *executor.Result, notAttempted []planner.PlannedPR, showTiming bool) error {
 	if result == nil {
 		return nil
 	}
@@ -323,8 +332,7 @@ func printResult(w io.Writer, result *executor.Result, notAttempted []int, showT
 	}
 
 	for _, pr := range result.Processed {
-		status := string(pr.Status)
-		line := fmt.Sprintf("#%d %s — %s", pr.Item.PR.Number, sanitize(pr.Item.PR.Title), status)
+		line := fmt.Sprintf("#%d %s — %s", pr.Item.PR.Number, sanitize(pr.Item.PR.Title), summaryOutcome(pr.Outcome))
 		if showTiming {
 			line += fmt.Sprintf(" (%s)", pr.Duration.Round(time.Second))
 		}
@@ -342,7 +350,7 @@ func printResult(w io.Writer, result *executor.Result, notAttempted []int, showT
 		return fmt.Errorf("writing execution summary totals: %w", err)
 	}
 	if len(failed) > 0 {
-		if _, err := fmt.Fprintf(w, "  Failed: %s", formatPRNumbers(prResultNumbers(failed))); err != nil {
+		if _, err := fmt.Fprintf(w, "  Failed: %s", formatPRNumbers(prNumbers(failed, func(pr executor.PRResult) int { return pr.Item.PR.Number }))); err != nil {
 			return fmt.Errorf("writing execution summary failed item: %w", err)
 		}
 	}

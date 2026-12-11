@@ -146,7 +146,7 @@ func TestRun(t *testing.T) {
 		setup           func(*githubtest.GitHub)
 		cancelled       bool
 		wantMerged      int
-		wantSkipped     int
+		wantClosed      int
 		wantFailed      bool
 		wantErr         bool
 		wantErrIs       []error
@@ -162,11 +162,11 @@ func TestRun(t *testing.T) {
 			wantComments: "[comment #2]",
 		},
 		{
-			name:        "PR already closed is skipped",
-			prs:         []githubtest.PR{{Number: 1, State: "MERGED"}, openPR(2)},
-			wantMerged:  1,
-			wantSkipped: 1,
-			wantCalls:   "[approve #2 merge #2]",
+			name:       "PR closed during run is left unmerged",
+			prs:        []githubtest.PR{{Number: 1, State: "MERGED"}, openPR(2)},
+			wantMerged: 1,
+			wantClosed: 1,
+			wantCalls:  "[approve #2 merge #2]",
 		},
 		{
 			name:         "branch behind triggers rebase comment",
@@ -267,14 +267,14 @@ func TestRun(t *testing.T) {
 					t.Errorf("merged count: got %d, want %d", len(merged), tc.wantMerged)
 				}
 
-				skipped := 0
+				closed := 0
 				for _, pr := range result.Processed {
-					if pr.Status == statusSkipped {
-						skipped++
+					if pr.Outcome == OutcomeClosedDuringRun {
+						closed++
 					}
 				}
-				if skipped != tc.wantSkipped {
-					t.Errorf("skipped count: got %d, want %d", skipped, tc.wantSkipped)
+				if closed != tc.wantClosed {
+					t.Errorf("closed during run count: got %d, want %d", closed, tc.wantClosed)
 				}
 
 				if tc.wantFailed {
@@ -338,8 +338,8 @@ func TestRunPostMergeDelayHonorsContextCancellation(t *testing.T) {
 	if len(result.Processed) != 1 {
 		t.Fatalf("processed count: got %d, want 1", len(result.Processed))
 	}
-	if result.Processed[0].Status != statusMerged {
-		t.Fatalf("first PR status: got %s, want %s", result.Processed[0].Status, statusMerged)
+	if result.Processed[0].Outcome != OutcomeMerged {
+		t.Fatalf("first PR status: got %s, want %s", result.Processed[0].Outcome, OutcomeMerged)
 	}
 	if got := approvalsAndMerges(fake); got != "[approve #1 merge #1]" {
 		t.Fatalf("approve and merge calls: got %s, want [approve #1 merge #1]", got)
@@ -356,8 +356,8 @@ func TestRunNilLoggerUsesNoopLogger(t *testing.T) {
 	if len(result.Processed) != 1 {
 		t.Fatalf("processed count: got %d, want 1", len(result.Processed))
 	}
-	if result.Processed[0].Status != statusMerged {
-		t.Fatalf("status: got %s, want %s", result.Processed[0].Status, statusMerged)
+	if result.Processed[0].Outcome != OutcomeMerged {
+		t.Fatalf("status: got %s, want %s", result.Processed[0].Outcome, OutcomeMerged)
 	}
 }
 
@@ -401,6 +401,8 @@ type spyProgress struct {
 	mu       sync.Mutex
 	statuses []string
 	incs     int
+	// incrementedAt records when each Increment happened.
+	incrementedAt []time.Time
 }
 
 func (s *spyProgress) SetStatus(status string) {
@@ -413,6 +415,50 @@ func (s *spyProgress) Increment() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.incs++
+	s.incrementedAt = append(s.incrementedAt, time.Now())
+}
+
+func TestRunCountsAMergedPRWhenItMerges(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name           string
+		postMergeCI    string
+		wantIncrements string
+	}{
+		// PR #2 was closed before the run reached it, which happens once #1's post-merge CI passes.
+		{name: "post-merge CI passes", postMergeCI: "success", wantIncrements: "[0s 1m20s]"},
+		{name: "post-merge CI fails", postMergeCI: "failure", wantIncrements: "[0s]"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				cfg := testConfig()
+				cfg.PostMergeDelay = time.Minute
+				fake := newGitHub(openPR(1), githubtest.PR{Number: 2, State: "MERGED"})
+				// Merging PR #1 starts post-merge CI that completes 80s later.
+				fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: test.postMergeCI, After: 80 * time.Second})
+
+				start := time.Now()
+				spy := &spyProgress{}
+				result, _ := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, testLogger(), spy)
+
+				// PR #1 merges at once and counts then, not once its post-merge CI completes.
+				var increments []time.Duration
+				for _, at := range spy.incrementedAt {
+					increments = append(increments, at.Sub(start))
+				}
+				if got := fmt.Sprint(increments); got != test.wantIncrements {
+					t.Fatalf("increments at %s, want %s", got, test.wantIncrements)
+				}
+				if got, want := result.Processed[0].Duration, 80*time.Second; got != want {
+					t.Fatalf("PR #1 duration = %s, want %s including its post-merge CI", got, want)
+				}
+			})
+		})
+	}
 }
 
 func TestRunProgressUpdates(t *testing.T) {
@@ -421,7 +467,9 @@ func TestRunProgressUpdates(t *testing.T) {
 	fake := newGitHub(githubtest.PR{Number: 10, State: "MERGED"}, openPR(20))
 
 	spy := &spyProgress{}
-	result, err := Run(context.Background(), fake, planOf(10, 20), testRepo, testConfig(), testLogger(), spy)
+	var logBuf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&logBuf, nil))
+	result, err := Run(context.Background(), fake, planOf(10, 20), testRepo, testConfig(), log, spy)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -437,36 +485,21 @@ func TestRunProgressUpdates(t *testing.T) {
 		t.Errorf("increment calls: got %d, want 2", spy.incs)
 	}
 
-	if len(spy.statuses) == 0 {
-		t.Fatal("expected at least one SetStatus call")
-	}
-
-	// Verify that skipped PR #10 still produced a status update
-	foundSkipped := slices.Contains(spy.statuses, "Skipped PR #10")
-	if !foundSkipped {
-		t.Errorf("expected 'Skipped PR #10' status, got: %v", spy.statuses)
-	}
-
-	// Verify that merged PR #20 produced a merge status
-	foundMerged := slices.Contains(spy.statuses, "Merged PR #20")
-	if !foundMerged {
-		t.Errorf("expected 'Merged PR #20' status, got: %v", spy.statuses)
-	}
-
-	// Verify that the last PR explicitly reports skipping the post-merge CI wait
-	foundSkipMessage := false
-	for _, s := range spy.statuses {
-		if strings.Contains(s, "PR #20") && strings.Contains(s, "skipping post-merge CI wait") {
-			foundSkipMessage = true
-			break
+	for _, want := range []string{
+		"PR #10 closed during run",
+		"Merged PR #20",
+		"Merged PR #20 (last PR, skipping post-merge CI wait)",
+	} {
+		if !slices.Contains(spy.statuses, want) {
+			t.Errorf("expected status %q, got: %v", want, spy.statuses)
 		}
 	}
-	if !foundSkipMessage {
-		t.Errorf("expected a status noting post-merge CI wait was skipped for the last PR, got: %v", spy.statuses)
+	if want := `msg="PR closed during run" number=10 state=MERGED`; !strings.Contains(logBuf.String(), want) {
+		t.Errorf("log output = %q, want it to contain %q", logBuf.String(), want)
 	}
 }
 
-func TestRunPostMergeFailureMarksMergedPRFailed(t *testing.T) {
+func TestRunPostMergeFailureRecordsMergedPostMergeCIFailed(t *testing.T) {
 	t.Parallel()
 
 	fake := newGitHub(openPR(1), openPR(2))
@@ -479,8 +512,8 @@ func TestRunPostMergeFailureMarksMergedPRFailed(t *testing.T) {
 	if len(result.Processed) != 1 {
 		t.Fatalf("processed count: got %d, want 1", len(result.Processed))
 	}
-	if result.Processed[0].Status != statusFailed {
-		t.Fatalf("status: got %s, want %s", result.Processed[0].Status, statusFailed)
+	if result.Processed[0].Outcome != OutcomeMergedPostMergeCIFailed {
+		t.Fatalf("outcome: got %s, want %s", result.Processed[0].Outcome, OutcomeMergedPostMergeCIFailed)
 	}
 	if result.Failed() == nil {
 		t.Fatal("expected failed result")

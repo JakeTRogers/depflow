@@ -297,3 +297,19 @@ func TestAfterChangesStateBeforeTheFirstCallDue(t *testing.T) {
 		}
 	})
 }
+
+func TestClosedPRIsNoLongerOpen(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	fake := New()
+	fake.AddPR(PR{Number: 7})
+	fake.Close(7)
+
+	if detail, err := fake.ViewPullRequest(ctx, repository, 7); err != nil || detail.State != "CLOSED" {
+		t.Fatalf("ViewPullRequest() = %+v, %v; want a closed PR", detail, err)
+	}
+	if err := fake.MergePullRequest(ctx, repository, 7, false, "merge", ""); err == nil {
+		t.Fatal("MergePullRequest() error = nil, want an error for a closed PR")
+	}
+}
