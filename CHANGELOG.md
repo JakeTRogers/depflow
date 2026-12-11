@@ -1,3 +1,27 @@
+## v3.0.0 (2026-12-11)
+
+### BREAKING CHANGE
+
+- a bare --repo OWNER/REPO now targets GH_HOST when set,
+otherwise github.com, instead of gh's own default host. On GitHub
+Enterprise Server, set GH_HOST or pass --repo HOST/OWNER/REPO.
+
+### Feat
+
+- **filter**: add --dependency-type allow-list filter
+
+### Fix
+
+- **executor**: own run outcomes and name them as the glossary does
+- send every gh call to one host for a bare OWNER/REPO
+
+### Refactor
+
+- **selection**: select PRs for every command in one module
+- **executor**: test the waits on synctest virtual time
+- **discovery**: classify PRs fully in one discovery module
+- **planfile**: move plan file resolution into planfile.Resolve
+
 ## v2.4.0 (2026-12-09)
 
 ### Feat
