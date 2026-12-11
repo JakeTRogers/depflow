@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/githubtest"
 )
 
 type fakeEditor struct {
@@ -85,11 +86,11 @@ func writeTestPlan(t *testing.T, lines ...string) string {
 	return path
 }
 
-func assertOperatorUnused(t *testing.T, operator *fakeExecuteOperator) {
+func assertOperatorUnused(t *testing.T, operator *githubtest.GitHub) {
 	t.Helper()
 
-	if len(operator.viewedRepos) != 0 || len(operator.approvedRepos) != 0 || len(operator.mergedRepos) != 0 {
-		t.Fatalf("operator was called: viewed=%v approved=%v merged=%v", operator.viewedRepos, operator.approvedRepos, operator.mergedRepos)
+	if calls := operator.Calls(githubtest.OpView, githubtest.OpApprove, githubtest.OpMerge); len(calls) != 0 {
+		t.Fatalf("operator was called: %v", calls)
 	}
 }
 
@@ -302,7 +303,7 @@ func TestExecutePlanFileDryRunFollowsFileOrder(t *testing.T) {
 		"pick #11 [minor]",
 		"p 10",
 	)
-	operator := &fakeExecuteOperator{}
+	operator := githubtest.New()
 	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator}, "", "--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
@@ -337,7 +338,7 @@ func TestExecutePlanFileReportsDroppedAndDriftedPRs(t *testing.T) {
 		"skip #13",
 		"skip #14",
 	)
-	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: &fakeExecuteOperator{}}, "", "--repo", "github.com/owner/repo", "execute", "--plan", path, "--dry-run")
+	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: githubtest.New()}, "", "--repo", "github.com/owner/repo", "execute", "--plan", path, "--dry-run")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
 	}
@@ -393,7 +394,7 @@ func TestExecutePlanFileBlocksPicksThatBecameMajor(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			operator := &fakeExecuteOperator{}
+			operator := githubtest.New()
 			path := writeTestPlan(t, test.lines...)
 			run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator}, "", "--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
 			if run.err != nil {
@@ -409,8 +410,8 @@ func TestExecutePlanFileBlocksPicksThatBecameMajor(t *testing.T) {
 					t.Fatalf("stdout should not contain %q:\n%s", fragment, run.stdout)
 				}
 			}
-			if len(operator.approvedRepos) != 0 || len(operator.mergedRepos) != 0 {
-				t.Fatalf("dry run approved %v, merged %v", operator.approvedRepos, operator.mergedRepos)
+			if calls := operator.Calls(githubtest.OpApprove, githubtest.OpMerge); len(calls) != 0 {
+				t.Fatalf("dry run approved or merged: %v", calls)
 			}
 		})
 	}
@@ -432,7 +433,7 @@ func TestExecutePlanFileNothingToDo(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			operator := &fakeExecuteOperator{}
+			operator := githubtest.New()
 			resolver := &fakeRepoResolver{repo: "owner/repo"}
 			path := writeTestPlan(t, test.lines...)
 			run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator, resolver: resolver}, "", "execute", "--plan", path)
@@ -450,7 +451,7 @@ func TestExecutePlanFileNothingToDo(t *testing.T) {
 func TestExecutePlanFileExecutesPickedPR(t *testing.T) {
 	t.Parallel()
 
-	operator := &fakeExecuteOperator{}
+	operator := fakeGitHub(planFileFixture())
 	resolver := &fakeRepoResolver{repo: "owner/repo"}
 	path := writeTestPlan(t, "repo owner/repo", "pick #12")
 	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator, resolver: resolver}, "", "execute", "--plan", path)
@@ -467,7 +468,7 @@ func TestExecutePlanFileExecutesPickedPR(t *testing.T) {
 	if resolver.calls != 1 {
 		t.Fatalf("ResolveRepo() calls = %d, want 1", resolver.calls)
 	}
-	assertAllReposEqual(t, operator.mergedRepos, "github.com/owner/repo")
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpMerge), "github.com/owner/repo")
 }
 
 func TestExecutePlanFileReadsStdin(t *testing.T) {
@@ -539,7 +540,7 @@ func TestExecutePlanFileErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			operator := &fakeExecuteOperator{}
+			operator := githubtest.New()
 			run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator}, test.stdin, test.args...)
 			if run.err == nil || !strings.Contains(run.err.Error(), test.want) {
 				t.Fatalf("error = %v, want it to contain %q", run.err, test.want)
@@ -561,7 +562,7 @@ func TestExecuteEditReordersAndIncludesSkippedPRs(t *testing.T) {
 		rendered = string(content)
 		return os.WriteFile(path, []byte("repo owner/repo\npick #12\nskip #13\npick #10\n"), 0o600)
 	}}
-	operator := &fakeExecuteOperator{}
+	operator := githubtest.New()
 	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator, editor: editor}, "", "--repo", "owner/repo", "execute", "--edit", "--dry-run")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
@@ -588,7 +589,7 @@ func TestExecuteEditKeepsInvalidPlanForRerun(t *testing.T) {
 	editor := &fakeEditor{edit: func(path string) error {
 		return os.WriteFile(path, []byte("repo owner/repo\nsquash #10\n"), 0o600)
 	}}
-	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: &fakeExecuteOperator{}, editor: editor}, "", "--repo", "owner/repo", "execute", "--edit")
+	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: githubtest.New(), editor: editor}, "", "--repo", "owner/repo", "execute", "--edit")
 	if run.err == nil {
 		t.Fatal("Execute() error = nil, want parse error")
 	}
@@ -608,7 +609,7 @@ func TestExecuteEditAbortsWhenEditorFails(t *testing.T) {
 	t.Parallel()
 
 	editor := &fakeEditor{edit: func(string) error { return errors.New("exit status 1") }}
-	operator := &fakeExecuteOperator{}
+	operator := githubtest.New()
 	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator, editor: editor}, "", "--repo", "owner/repo", "execute", "--edit")
 	if run.err == nil || run.err.Error() != "editing plan: exit status 1" {
 		t.Fatalf("error = %v, want editing plan error", run.err)
@@ -667,7 +668,7 @@ func TestExecuteEditNoPicksIsNoOp(t *testing.T) {
 	editor := &fakeEditor{edit: func(path string) error {
 		return os.WriteFile(path, []byte("repo owner/repo\n"), 0o600)
 	}}
-	operator := &fakeExecuteOperator{}
+	operator := githubtest.New()
 	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator, editor: editor}, "", "--repo", "owner/repo", "execute", "--edit")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
@@ -731,7 +732,7 @@ func TestPlanFileRepoLineMustMatchTheTargetRepository(t *testing.T) {
 			t.Parallel()
 
 			path := writeTestPlan(t, test.repoLine, "pick #10")
-			deps := commandDeps{lister: planFileFixture(), operator: &fakeExecuteOperator{}, resolver: &fakeRepoResolver{repo: "owner/repo"}, getenv: test.getenv}
+			deps := commandDeps{lister: planFileFixture(), operator: githubtest.New(), resolver: &fakeRepoResolver{repo: "owner/repo"}, getenv: test.getenv}
 			run := runWithDeps(t, deps, "", append(test.args, "execute", "--plan", path, "--dry-run")...)
 			if test.mismatch == "" {
 				if run.err != nil {
@@ -903,7 +904,7 @@ func TestLimitKeepsFirstPRsInPlanOrder(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			operator := &fakeExecuteOperator{}
+			operator := githubtest.New()
 			args := append([]string{"--repo", "owner/repo"}, test.args...)
 			run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator}, "", args...)
 			if run.err != nil {

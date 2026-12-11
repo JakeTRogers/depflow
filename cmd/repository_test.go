@@ -1,40 +1,22 @@
 package cmd
 
 import (
-	"context"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/internal/githubtest"
 )
-
-// hostRecordingOperator records the repository of every merge-policy check.
-type hostRecordingOperator struct {
-	fakeExecuteOperator
-	checkedRepos []string
-	capsRepos    []string
-}
-
-func (operator *hostRecordingOperator) CheckMergeAllowed(_ context.Context, repository repo.Repository, _ int, _ string) error {
-	operator.checkedRepos = append(operator.checkedRepos, repository.String())
-	return nil
-}
-
-func (operator *hostRecordingOperator) ReadMergeCapabilities(ctx context.Context, repository repo.Repository) (githubcli.MergeCapabilities, error) {
-	operator.capsRepos = append(operator.capsRepos, repository.String())
-	return operator.fakeExecuteOperator.ReadMergeCapabilities(ctx, repository)
-}
 
 // executeWithHostRecorders runs execute for one patch PR and returns the fakes, which record the
 // repository each GitHub call was sent to.
-func executeWithHostRecorders(t *testing.T, getenv func(string) string, args ...string) (*fakeLister, *fakeAlerts, *hostRecordingOperator) {
+func executeWithHostRecorders(t *testing.T, getenv func(string) string, args ...string) (*fakeLister, *fakeAlerts, *githubtest.GitHub) {
 	t.Helper()
 
 	lister := &fakeLister{pullRequests: []githubcli.PullRequest{dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false)}}
 	alerts := &fakeAlerts{}
-	operator := &hostRecordingOperator{}
+	operator := fakeGitHub(lister)
 	run := runWithDeps(t, commandDeps{lister: lister, alerts: alerts, operator: operator, getenv: getenv}, "", append(args, "execute")...)
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
@@ -48,15 +30,15 @@ func TestBareRepoTargetsGHHostForMergePolicyAndAlerts(t *testing.T) {
 	lister, alerts, operator := executeWithHostRecorders(t, os.Getenv, "--repo", "acme/tool")
 
 	const want = "ghes.example.com/acme/tool"
-	assertAllReposEqual(t, operator.checkedRepos, want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpCheckMergeAllowed), want)
 	assertAllReposEqual(t, alerts.repos, want)
 	assertAllReposEqual(t, []string{lister.repo}, want)
 	assertAllReposEqual(t, lister.commitRepos, want)
-	assertAllReposEqual(t, operator.capsRepos, want)
-	assertAllReposEqual(t, operator.viewedRepos, want)
-	assertAllReposEqual(t, operator.comparedRepos, want)
-	assertAllReposEqual(t, operator.approvedRepos, want)
-	assertAllReposEqual(t, operator.mergedRepos, want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpReadCapabilities), want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpView), want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpCompare), want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpApprove), want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpMerge), want)
 }
 
 func TestRepoFlagHost(t *testing.T) {
@@ -86,10 +68,10 @@ func TestRepoFlagHost(t *testing.T) {
 			t.Parallel()
 
 			lister, alerts, operator := executeWithHostRecorders(t, test.getenv, "--repo", test.repo)
-			assertAllReposEqual(t, operator.checkedRepos, test.want)
+			assertAllReposEqual(t, callRepos(operator, githubtest.OpCheckMergeAllowed), test.want)
 			assertAllReposEqual(t, alerts.repos, test.want)
 			assertAllReposEqual(t, []string{lister.repo}, test.want)
-			assertAllReposEqual(t, operator.mergedRepos, test.want)
+			assertAllReposEqual(t, callRepos(operator, githubtest.OpMerge), test.want)
 		})
 	}
 }
@@ -118,8 +100,8 @@ func TestResolvedRepositoryIsUsedWithoutRewriting(t *testing.T) {
 
 	// gh reports the repository with the host it inferred; every later call keeps that host.
 	resolver := &fakeRepoResolver{repo: "ghes.example.com/acme/tool"}
-	operator := &hostRecordingOperator{}
 	lister := &fakeLister{pullRequests: []githubcli.PullRequest{dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false)}}
+	operator := fakeGitHub(lister)
 	run := runWithDeps(t, commandDeps{lister: lister, operator: operator, resolver: resolver}, "", "execute")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
@@ -128,9 +110,9 @@ func TestResolvedRepositoryIsUsedWithoutRewriting(t *testing.T) {
 		t.Fatalf("lister repo = %q, want gh to infer it during discovery", lister.repo)
 	}
 	const want = "ghes.example.com/acme/tool"
-	assertAllReposEqual(t, operator.capsRepos, want)
-	assertAllReposEqual(t, operator.checkedRepos, want)
-	assertAllReposEqual(t, operator.mergedRepos, want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpReadCapabilities), want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpCheckMergeAllowed), want)
+	assertAllReposEqual(t, callRepos(operator, githubtest.OpMerge), want)
 	if resolver.calls != 1 {
 		t.Fatalf("ResolveRepo() calls = %d, want 1", resolver.calls)
 	}

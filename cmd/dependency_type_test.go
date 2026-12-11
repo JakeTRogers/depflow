@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/githubtest"
 	"github.com/JakeTRogers/depflow/internal/repo"
 )
 
@@ -139,7 +140,7 @@ func TestExecutePlanFileAcceptsRetiredInfraSensitiveBucket(t *testing.T) {
 		"pick #22 [infra-sensitive] Bump @aws-sdk/client-s3 from 3.600.0 to 3.600.1",
 		"pick #21 [developer-tooling] ruff",
 	)
-	operator := &fakeExecuteOperator{}
+	operator := githubtest.New()
 	run := runWithDeps(t, commandDeps{lister: developmentPRFixture(), operator: operator}, "", "--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)

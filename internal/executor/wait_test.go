@@ -11,63 +11,48 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/internal/githubtest"
 )
+
+// githubWithPR returns a fake holding pr.
+func githubWithPR(pr githubtest.PR) *githubtest.GitHub {
+	fake := githubtest.New()
+	fake.AddPR(pr)
+	return fake
+}
+
+// githubWithRuns returns a fake whose main branch has runs.
+func githubWithRuns(runs ...githubtest.Run) *githubtest.GitHub {
+	fake := githubtest.New()
+	for _, run := range runs {
+		fake.AddRun("main", run)
+	}
+	return fake
+}
 
 func TestWaitForChecks(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
 		name       string
-		op         *fakeOperator
+		checks     []githubtest.Check
 		wantErr    bool
 		wantErrIs  error
 		wantFailed []checkFailure
 	}{
 		{
-			name: "checks pass immediately",
-			op: &fakeOperator{
-				viewResults: map[int][]githubcli.PRDetail{
-					1: {{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{
-						{Name: "ci", Conclusion: "success"},
-						{Name: "lint", Conclusion: "neutral"},
-					}}},
-				},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults:    map[string][][]githubcli.WorkflowRun{},
-			},
+			name:   "checks pass immediately",
+			checks: []githubtest.Check{{Name: "ci", Conclusion: "success"}, {Name: "lint", Conclusion: "neutral"}},
 		},
 		{
-			name: "check fails immediately",
-			op: &fakeOperator{
-				viewResults: map[int][]githubcli.PRDetail{
-					1: {{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{
-						{Name: "ci", Conclusion: "failure"},
-					}}},
-				},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults:    map[string][][]githubcli.WorkflowRun{},
-			},
+			name:       "check fails immediately",
+			checks:     []githubtest.Check{{Name: "ci", Conclusion: "failure"}},
 			wantErr:    true,
 			wantErrIs:  ErrCheckFailed,
 			wantFailed: []checkFailure{{Name: "ci", Conclusion: "failure"}},
 		},
 		{
 			name: "no checks configured",
-			op: &fakeOperator{
-				viewResults: map[int][]githubcli.PRDetail{
-					1: {{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{}}},
-				},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults:    map[string][][]githubcli.WorkflowRun{},
-			},
 		},
 	}
 
@@ -76,8 +61,9 @@ func TestWaitForChecks(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			fake := githubWithPR(githubtest.PR{Number: 1, Checks: tc.checks})
 
-			result, err := waitForChecks(ctx, tc.op, testRepo, 1, false, testConfig(), log, nopProgress{})
+			result, err := waitForChecks(ctx, fake, testRepo, 1, false, testConfig(), log, nopProgress{})
 
 			if tc.wantErr && err == nil {
 				t.Fatal("expected error, got nil")
@@ -102,21 +88,10 @@ func TestWaitForChecksTerminalFailureConclusionsReturnErrCheckFailed(t *testing.
 		t.Run(conclusion, func(t *testing.T) {
 			t.Parallel()
 
-			op := &fakeOperator{
-				viewResults: map[int][]githubcli.PRDetail{
-					1: {{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{{
-						Name:       "ci",
-						Conclusion: conclusion,
-					}}}},
-				},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults:    map[string][][]githubcli.WorkflowRun{},
-			}
+			fake := githubWithPR(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: conclusion}}})
 
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			result, err := waitForChecks(context.Background(), op, testRepo, 1, false, testConfig(), log, nopProgress{})
+			result, err := waitForChecks(context.Background(), fake, testRepo, 1, false, testConfig(), log, nopProgress{})
 			if !errors.Is(err, ErrCheckFailed) {
 				t.Fatalf("error for %q: got %v, want %v", conclusion, err, ErrCheckFailed)
 			}
@@ -131,33 +106,20 @@ func TestWaitForChecksTerminalFailureConclusionsReturnErrCheckFailed(t *testing.
 func TestWaitForChecksShowChecksReportsPendingDetail(t *testing.T) {
 	t.Parallel()
 
-	op := &fakeOperator{
-		viewResults: map[int][]githubcli.PRDetail{
-			1: {
-				{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{
-					{Name: "build", Conclusion: "success"},
-					{Name: "lint", State: "pending"},
-				}},
-				{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{
-					{Name: "build", Conclusion: "success"},
-					{Name: "lint", Conclusion: "success"},
-				}},
-			},
-		},
-		viewErrors:    map[int]error{},
-		mergeErrors:   map[int]error{},
-		commentErrors: map[int]error{},
-		runResults:    map[string][][]githubcli.WorkflowRun{},
-	}
+	fake := githubWithPR(githubtest.PR{Number: 1, Checks: []githubtest.Check{
+		{Name: "build", Conclusion: "success"},
+		{Name: "lint"},
+	}})
 
 	cfg := testConfig()
+	cfg.CheckTimeout = 20 * time.Millisecond
 	cfg.ShowChecks = true
 	cfg.ShowTiming = true
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	spy := &spyProgress{}
 
-	if _, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, spy); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if _, err := waitForChecks(context.Background(), fake, testRepo, 1, false, cfg, log, spy); !errors.Is(err, ErrCheckTimeout) {
+		t.Fatalf("error = %v, want %v while lint stays pending", err, ErrCheckTimeout)
 	}
 
 	spy.mu.Lock()
@@ -179,36 +141,24 @@ func TestWaitForChecksShowChecksSanitizesCheckNames(t *testing.T) {
 	t.Parallel()
 
 	maliciousName := "lint\x1b[31m\x07"
-
-	op := &fakeOperator{
-		viewResults: map[int][]githubcli.PRDetail{
-			1: {
-				{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{
-					{Name: maliciousName, State: "pending"},
-				}},
-				{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{
-					{Name: maliciousName, Conclusion: "success"},
-				}},
-			},
-		},
-		viewErrors:    map[int]error{},
-		mergeErrors:   map[int]error{},
-		commentErrors: map[int]error{},
-		runResults:    map[string][][]githubcli.WorkflowRun{},
-	}
+	fake := githubWithPR(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: maliciousName}}})
 
 	cfg := testConfig()
+	cfg.CheckTimeout = 20 * time.Millisecond
 	cfg.ShowChecks = true
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	spy := &spyProgress{}
 
-	if _, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, spy); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if _, err := waitForChecks(context.Background(), fake, testRepo, 1, false, cfg, log, spy); !errors.Is(err, ErrCheckTimeout) {
+		t.Fatalf("error = %v, want %v while the check stays pending", err, ErrCheckTimeout)
 	}
 
 	spy.mu.Lock()
 	defer spy.mu.Unlock()
 
+	if len(spy.statuses) < 2 {
+		t.Fatalf("statuses = %v, want a pending-check status", spy.statuses)
+	}
 	for _, s := range spy.statuses {
 		if strings.ContainsAny(s, "\x00\x07\x1b\x7f") {
 			t.Fatalf("status %q contains unsanitized terminal control bytes from a GitHub-controlled check name", s)
@@ -219,24 +169,17 @@ func TestWaitForChecksShowChecksSanitizesCheckNames(t *testing.T) {
 func TestWaitForChecksAdminCollectsFailuresAfterAllChecksSettle(t *testing.T) {
 	t.Parallel()
 
-	op := &fakeOperator{
-		viewResults: map[int][]githubcli.PRDetail{
-			1: {
-				{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{{Context: "ci/context", Conclusion: "failure"}, {Name: "lint", State: "pending"}}},
-				{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{{Context: "ci/context", Conclusion: "failure"}, {Name: "lint", Conclusion: "cancelled"}}},
-			},
-		},
-		viewErrors:    map[int]error{},
-		mergeErrors:   map[int]error{},
-		commentErrors: map[int]error{},
-		runResults:    map[string][][]githubcli.WorkflowRun{},
-	}
+	fake := githubWithPR(githubtest.PR{Number: 1, Checks: []githubtest.Check{
+		{Context: "ci/context", Conclusion: "failure"},
+		{Name: "lint", Conclusion: "cancelled", After: 20 * time.Millisecond},
+	}})
 
 	cfg := testConfig()
+	cfg.CheckTimeout = 5 * time.Second
 	cfg.Admin = true
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	result, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, nopProgress{})
+	result, err := waitForChecks(context.Background(), fake, testRepo, 1, false, cfg, log, nopProgress{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -248,29 +191,18 @@ func TestWaitForChecksAdminCollectsFailuresAfterAllChecksSettle(t *testing.T) {
 	if !reflect.DeepEqual(result.Failed, want) {
 		t.Fatalf("failed checks: got %#v, want %#v", result.Failed, want)
 	}
-	if remaining := len(op.viewResults[1]); remaining != 0 {
-		t.Fatalf("remaining polls = %d, want 0 after waiting for checks to settle", remaining)
-	}
 }
 
 func TestWaitForChecksNonAdminFailsFastOnFirstFailure(t *testing.T) {
 	t.Parallel()
 
-	op := &fakeOperator{
-		viewResults: map[int][]githubcli.PRDetail{
-			1: {{Number: 1, State: "OPEN", StatusCheckRollup: []githubcli.StatusCheck{{Name: "ci", Conclusion: "failure"}, {Name: "lint"}}}},
-		},
-		viewErrors:    map[int]error{},
-		mergeErrors:   map[int]error{},
-		commentErrors: map[int]error{},
-		runResults:    map[string][][]githubcli.WorkflowRun{},
-	}
+	fake := githubWithPR(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}, {Name: "lint"}}})
 
 	cfg := testConfig()
 	cfg.Admin = false
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
-	result, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, nopProgress{})
+	result, err := waitForChecks(context.Background(), fake, testRepo, 1, false, cfg, log, nopProgress{})
 	if !errors.Is(err, ErrCheckFailed) {
 		t.Fatalf("error: got %v, want %v", err, ErrCheckFailed)
 	}
@@ -279,39 +211,19 @@ func TestWaitForChecksNonAdminFailsFastOnFirstFailure(t *testing.T) {
 	if !reflect.DeepEqual(result.Failed, want) {
 		t.Fatalf("failed checks: got %#v, want %#v", result.Failed, want)
 	}
-	if len(op.viewCalls) != 1 || op.viewCalls[0] != 1 {
-		t.Fatalf("view calls: got %v, want [1]", op.viewCalls)
+	if views := fake.Calls(githubtest.OpView); len(views) != 1 {
+		t.Fatalf("view calls: got %v, want one", views)
 	}
 }
 
 func TestWaitForChecksTimeoutReturnsErrCheckTimeout(t *testing.T) {
 	t.Parallel()
 
-	pending := make([]githubcli.PRDetail, 32)
-	for i := range pending {
-		pending[i] = githubcli.PRDetail{
-			Number: 1,
-			State:  "OPEN",
-			StatusCheckRollup: []githubcli.StatusCheck{{
-				Name:  "ci",
-				State: "pending",
-			}},
-		}
-	}
-
-	op := &fakeOperator{
-		viewResults: map[int][]githubcli.PRDetail{
-			1: pending,
-		},
-		viewErrors:    map[int]error{},
-		mergeErrors:   map[int]error{},
-		commentErrors: map[int]error{},
-		runResults:    map[string][][]githubcli.WorkflowRun{},
-	}
+	fake := githubWithPR(githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci"}}})
 
 	cfg := Config{PollInterval: time.Millisecond, CheckTimeout: 5 * time.Millisecond}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	_, err := waitForChecks(context.Background(), op, testRepo, 1, false, cfg, log, nopProgress{})
+	_, err := waitForChecks(context.Background(), fake, testRepo, 1, false, cfg, log, nopProgress{})
 	if !errors.Is(err, ErrCheckTimeout) {
 		t.Fatalf("error: got %v, want %v", err, ErrCheckTimeout)
 	}
@@ -323,18 +235,10 @@ func TestWaitForChecksParentCancellationReturnsContextError(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	op := &fakeOperator{
-		viewResults: map[int][]githubcli.PRDetail{},
-		viewErrors: map[int]error{
-			1: context.Canceled,
-		},
-		mergeErrors:   map[int]error{},
-		commentErrors: map[int]error{},
-		runResults:    map[string][][]githubcli.WorkflowRun{},
-	}
+	fake := githubWithPR(githubtest.PR{Number: 1})
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	_, err := waitForChecks(ctx, op, testRepo, 1, false, testConfig(), log, nopProgress{})
+	_, err := waitForChecks(ctx, fake, testRepo, 1, false, testConfig(), log, nopProgress{})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("error: got %v, want %v", err, context.Canceled)
 	}
@@ -348,71 +252,34 @@ func TestWaitForPostMergeCI(t *testing.T) {
 
 	tests := []struct {
 		name      string
-		op        *fakeOperator
+		runs      []githubtest.Run
+		later     []githubtest.Run
+		cfg       Config
 		wantErr   bool
 		wantErrIs error
 	}{
 		{
 			name: "post-merge CI passes",
-			op: &fakeOperator{
-				viewResults:   map[int][]githubcli.PRDetail{},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults: map[string][][]githubcli.WorkflowRun{
-					"main": {{
-						{Name: "CI", Status: "completed", Conclusion: "success", HeadSHA: "abc123", StartedAt: time.Now().Format(time.RFC3339)},
-					}},
-				},
-			},
+			runs: []githubtest.Run{{Name: "CI", Conclusion: "success", HeadSHA: "abc123"}},
+			cfg:  testConfig(),
 		},
 		{
-			name: "post-merge CI fails",
-			op: &fakeOperator{
-				viewResults:   map[int][]githubcli.PRDetail{},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults: map[string][][]githubcli.WorkflowRun{
-					"main": {{
-						{Name: "CI", Status: "completed", Conclusion: "failure", HeadSHA: "abc123", StartedAt: time.Now().Format(time.RFC3339)},
-					}},
-				},
-			},
+			name:    "post-merge CI fails",
+			runs:    []githubtest.Run{{Name: "CI", Conclusion: "failure", HeadSHA: "abc123"}},
+			cfg:     testConfig(),
 			wantErr: true,
 		},
 		{
-			name: "unrelated runs are ignored until matching SHA completes",
-			op: &fakeOperator{
-				viewResults:   map[int][]githubcli.PRDetail{},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults: map[string][][]githubcli.WorkflowRun{
-					"main": {
-						{{Name: "CI", Event: "push", Status: "completed", Conclusion: "success", HeadSHA: "other-sha", StartedAt: time.Now().Format(time.RFC3339)}},
-						{{Name: "CI", Event: "push", Status: "completed", Conclusion: "success", HeadSHA: "abc123", StartedAt: time.Now().Format(time.RFC3339)}},
-					},
-				},
-			},
+			name:    "unrelated runs are ignored until a run for the merge commit completes",
+			runs:    []githubtest.Run{{Name: "CI", Event: "push", Conclusion: "success", HeadSHA: "other-sha"}},
+			later:   []githubtest.Run{{Name: "CI", Event: "push", Conclusion: "failure", HeadSHA: "abc123"}},
+			cfg:     Config{PollInterval: time.Millisecond, PostMergeTimeout: 5 * time.Second, PostMergeGrace: time.Second},
+			wantErr: true,
 		},
 		{
-			name: "times out when matching SHA never appears and post-merge CI is required",
-			op: &fakeOperator{
-				viewResults:   map[int][]githubcli.PRDetail{},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults: map[string][][]githubcli.WorkflowRun{
-					"main": func() [][]githubcli.WorkflowRun {
-						results := make([][]githubcli.WorkflowRun, 20)
-						for i := range results {
-							results[i] = []githubcli.WorkflowRun{{Name: "CI", Event: "push", Status: "completed", Conclusion: "success", HeadSHA: "other-sha", StartedAt: time.Now().Format(time.RFC3339)}}
-						}
-						return results
-					}(),
-				},
-			},
+			name:      "times out when matching SHA never appears and post-merge CI is required",
+			runs:      []githubtest.Run{{Name: "CI", Event: "push", Conclusion: "success", HeadSHA: "other-sha"}},
+			cfg:       Config{PollInterval: time.Millisecond, PostMergeTimeout: 5 * time.Millisecond, RequirePostMergeCI: true},
 			wantErr:   true,
 			wantErrIs: ErrPostMergeTimeout,
 		},
@@ -423,12 +290,14 @@ func TestWaitForPostMergeCI(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			fake := githubWithRuns(tc.runs...)
+			fake.After(5*time.Millisecond, func() {
+				for _, run := range tc.later {
+					fake.AddRun("main", run)
+				}
+			})
 
-			cfg := testConfig()
-			if tc.wantErrIs == ErrPostMergeTimeout {
-				cfg = Config{PollInterval: time.Millisecond, PostMergeTimeout: 5 * time.Millisecond, RequirePostMergeCI: true}
-			}
-			err := waitForPostMergeCI(ctx, tc.op, testRepo, "main", "abc123", cfg, log, nopProgress{})
+			err := waitForPostMergeCI(ctx, fake, testRepo, "main", "abc123", tc.cfg, log, nopProgress{})
 
 			if tc.wantErr && err == nil {
 				t.Fatal("expected error, got nil")
@@ -450,20 +319,10 @@ func TestWaitForPostMergeCITerminalFailureConclusions(t *testing.T) {
 		t.Run(conclusion, func(t *testing.T) {
 			t.Parallel()
 
-			op := &fakeOperator{
-				viewResults:   map[int][]githubcli.PRDetail{},
-				viewErrors:    map[int]error{},
-				mergeErrors:   map[int]error{},
-				commentErrors: map[int]error{},
-				runResults: map[string][][]githubcli.WorkflowRun{
-					"main": {{
-						{Name: "CI", Status: "completed", Conclusion: conclusion, HeadSHA: "abc123", StartedAt: time.Now().Format(time.RFC3339)},
-					}},
-				},
-			}
+			fake := githubWithRuns(githubtest.Run{Name: "CI", Conclusion: conclusion, HeadSHA: "abc123"})
 
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-			err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", testConfig(), log, nopProgress{})
+			err := waitForPostMergeCI(context.Background(), fake, testRepo, "main", "abc123", testConfig(), log, nopProgress{})
 			if err == nil {
 				t.Fatalf("expected error for conclusion %q", conclusion)
 			}
@@ -474,28 +333,18 @@ func TestWaitForPostMergeCITerminalFailureConclusions(t *testing.T) {
 func TestWaitForPostMergeCIReturnsEarlyOnCompletedFailure(t *testing.T) {
 	t.Parallel()
 
-	op := &fakeOperator{
-		viewResults:   map[int][]githubcli.PRDetail{},
-		viewErrors:    map[int]error{},
-		mergeErrors:   map[int]error{},
-		commentErrors: map[int]error{},
-		runResults: map[string][][]githubcli.WorkflowRun{
-			"main": {
-				{
-					{Name: "failing", Status: "completed", Conclusion: "failure", HeadSHA: "abc123", StartedAt: time.Now().Format(time.RFC3339)},
-					{Name: "still-running", Status: "in_progress", Conclusion: "", HeadSHA: "abc123", StartedAt: time.Now().Format(time.RFC3339)},
-				},
-			},
-		},
-	}
+	fake := githubWithRuns(
+		githubtest.Run{Name: "failing", Conclusion: "failure", HeadSHA: "abc123"},
+		githubtest.Run{Name: "still-running", HeadSHA: "abc123"},
+	)
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", testConfig(), log, nopProgress{})
+	err := waitForPostMergeCI(context.Background(), fake, testRepo, "main", "abc123", testConfig(), log, nopProgress{})
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	if len(op.runResults["main"]) != 0 {
-		t.Fatalf("expected waitForPostMergeCI to stop after first failed poll, remaining polls = %d", len(op.runResults["main"]))
+	if polls := fake.Calls(githubtest.OpListRuns); len(polls) != 1 {
+		t.Fatalf("expected waitForPostMergeCI to stop after the first failed poll, polls = %v", polls)
 	}
 }
 
@@ -503,32 +352,24 @@ func TestWaitForPostMergeCIShowChecksSanitizesRunNames(t *testing.T) {
 	t.Parallel()
 
 	maliciousName := "deploy\x1b[31m\x07"
-
-	op := &fakeOperator{
-		viewResults:   map[int][]githubcli.PRDetail{},
-		viewErrors:    map[int]error{},
-		mergeErrors:   map[int]error{},
-		commentErrors: map[int]error{},
-		runResults: map[string][][]githubcli.WorkflowRun{
-			"main": {
-				{{Name: maliciousName, Status: "in_progress", HeadSHA: "abc123"}},
-				{{Name: maliciousName, Status: "completed", Conclusion: "success", HeadSHA: "abc123"}},
-			},
-		},
-	}
+	fake := githubWithRuns(githubtest.Run{Name: maliciousName, HeadSHA: "abc123"})
 
 	cfg := testConfig()
+	cfg.PostMergeTimeout = 20 * time.Millisecond
 	cfg.ShowChecks = true
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	spy := &spyProgress{}
 
-	if err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", cfg, log, spy); err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err := waitForPostMergeCI(context.Background(), fake, testRepo, "main", "abc123", cfg, log, spy); !errors.Is(err, ErrPostMergeTimeout) {
+		t.Fatalf("error = %v, want %v while the run stays in progress", err, ErrPostMergeTimeout)
 	}
 
 	spy.mu.Lock()
 	defer spy.mu.Unlock()
 
+	if len(spy.statuses) < 2 {
+		t.Fatalf("statuses = %v, want a pending-run status", spy.statuses)
+	}
 	for _, s := range spy.statuses {
 		if strings.ContainsAny(s, "\x00\x07\x1b\x7f") {
 			t.Fatalf("status %q contains unsanitized terminal control bytes from a GitHub-controlled workflow run name", s)
@@ -541,19 +382,10 @@ func TestWaitForBranchUpdate(t *testing.T) {
 
 	t.Run("already up to date", func(t *testing.T) {
 		t.Parallel()
-		op := &fakeOperator{
-			viewResults:   map[int][]githubcli.PRDetail{},
-			viewErrors:    map[int]error{},
-			mergeErrors:   map[int]error{},
-			commentErrors: map[int]error{},
-			runResults:    map[string][][]githubcli.WorkflowRun{},
-			compareResults: []githubcli.BranchComparison{
-				{BehindBy: 0},
-			},
-		}
+		fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature"})
 		cfg := Config{PollInterval: time.Millisecond, CheckTimeout: time.Second}
 		log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		err := waitForBranchUpdate(context.Background(), op, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
+		err := waitForBranchUpdate(context.Background(), fake, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -561,20 +393,11 @@ func TestWaitForBranchUpdate(t *testing.T) {
 
 	t.Run("behind then clean", func(t *testing.T) {
 		t.Parallel()
-		op := &fakeOperator{
-			viewResults:   map[int][]githubcli.PRDetail{},
-			viewErrors:    map[int]error{},
-			mergeErrors:   map[int]error{},
-			commentErrors: map[int]error{},
-			runResults:    map[string][][]githubcli.WorkflowRun{},
-			compareResults: []githubcli.BranchComparison{
-				{BehindBy: 1},
-				{BehindBy: 0},
-			},
-		}
+		fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 1})
+		fake.After(5*time.Millisecond, func() { fake.Rebase(1) })
 		cfg := Config{PollInterval: time.Millisecond, CheckTimeout: time.Second}
 		log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		err := waitForBranchUpdate(context.Background(), op, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
+		err := waitForBranchUpdate(context.Background(), fake, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -582,23 +405,10 @@ func TestWaitForBranchUpdate(t *testing.T) {
 
 	t.Run("timeout while behind", func(t *testing.T) {
 		t.Parallel()
-		op := &fakeOperator{
-			viewResults:   map[int][]githubcli.PRDetail{},
-			viewErrors:    map[int]error{},
-			mergeErrors:   map[int]error{},
-			commentErrors: map[int]error{},
-			runResults:    map[string][][]githubcli.WorkflowRun{},
-			compareResults: func() []githubcli.BranchComparison {
-				results := make([]githubcli.BranchComparison, 20)
-				for i := range results {
-					results[i] = githubcli.BranchComparison{BehindBy: 1}
-				}
-				return results
-			}(),
-		}
+		fake := githubWithPR(githubtest.PR{Number: 1, HeadRefName: "feature", BehindBy: 1})
 		cfg := Config{PollInterval: time.Millisecond, CheckTimeout: 5 * time.Millisecond}
 		log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		err := waitForBranchUpdate(context.Background(), op, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
+		err := waitForBranchUpdate(context.Background(), fake, testRepo, "main", "feature", 1, cfg, log, nopProgress{})
 		if err == nil {
 			t.Fatal("expected timeout error")
 		}
@@ -608,52 +418,39 @@ func TestWaitForBranchUpdate(t *testing.T) {
 	})
 }
 
-// repeatingViewOperator returns the same PR detail on every view.
-type repeatingViewOperator struct {
-	fakeOperator
-	detail githubcli.PRDetail
-	calls  int
-}
-
-func (r *repeatingViewOperator) ViewPullRequest(context.Context, repo.Repository, int) (githubcli.PRDetail, error) {
-	r.calls++
-	return r.detail, nil
-}
-
 func TestWaitForChecksGracePeriod(t *testing.T) {
 	t.Parallel()
 
-	passing := githubcli.PRDetail{Number: 1, State: "OPEN", HeadRefOid: "sha-new", StatusCheckRollup: []githubcli.StatusCheck{{Name: "ci", Conclusion: "success"}}}
-	failing := githubcli.PRDetail{Number: 1, State: "OPEN", HeadRefOid: "sha-new", StatusCheckRollup: []githubcli.StatusCheck{{Name: "ci", Conclusion: "failure"}}}
-	empty := githubcli.PRDetail{Number: 1, State: "OPEN", HeadRefOid: "sha-new"}
+	passing := []githubtest.Check{{Name: "ci", Conclusion: "success"}}
+	failing := []githubtest.Check{{Name: "ci", Conclusion: "failure"}}
 
 	tests := []struct {
 		name        string
-		detail      githubcli.PRDetail
+		checks      []githubtest.Check
 		freshCommit bool
 		grace       time.Duration
 		wantErrIs   error
 		wantMinWait time.Duration
 		wantCalls   int
 	}{
-		{name: "passing checks on existing commit are trusted immediately", detail: passing, grace: time.Hour, wantCalls: 1},
-		{name: "passing checks on fresh commit wait for grace", detail: passing, freshCommit: true, grace: 20 * time.Millisecond, wantMinWait: 20 * time.Millisecond},
-		{name: "no checks wait for grace", detail: empty, grace: 20 * time.Millisecond, wantMinWait: 20 * time.Millisecond},
-		{name: "failed check on fresh commit stops immediately", detail: failing, freshCommit: true, grace: time.Hour, wantErrIs: ErrCheckFailed, wantCalls: 1},
-		{name: "no checks within grace times out", detail: empty, grace: time.Hour, wantErrIs: ErrCheckTimeout},
+		{name: "passing checks on existing commit are trusted immediately", checks: passing, grace: time.Hour, wantCalls: 1},
+		{name: "passing checks on fresh commit wait for grace", checks: passing, freshCommit: true, grace: 20 * time.Millisecond, wantMinWait: 20 * time.Millisecond},
+		{name: "no checks wait for grace", grace: 20 * time.Millisecond, wantMinWait: 20 * time.Millisecond},
+		{name: "failed check on fresh commit stops immediately", checks: failing, freshCommit: true, grace: time.Hour, wantErrIs: ErrCheckFailed, wantCalls: 1},
+		{name: "no checks within grace times out", grace: time.Hour, wantErrIs: ErrCheckTimeout},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			op := &repeatingViewOperator{detail: tc.detail}
+			fake := githubWithPR(githubtest.PR{Number: 1, HeadSHA: "sha-new", Checks: tc.checks})
 			cfg := testConfig()
 			cfg.CheckGrace = tc.grace
 			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 
 			start := time.Now()
-			result, err := waitForChecks(context.Background(), op, testRepo, 1, tc.freshCommit, cfg, log, nopProgress{})
+			result, err := waitForChecks(context.Background(), fake, testRepo, 1, tc.freshCommit, cfg, log, nopProgress{})
 			elapsed := time.Since(start)
 
 			if tc.wantErrIs != nil {
@@ -671,35 +468,11 @@ func TestWaitForChecksGracePeriod(t *testing.T) {
 			if elapsed < tc.wantMinWait {
 				t.Fatalf("returned after %s, want at least %s", elapsed, tc.wantMinWait)
 			}
-			if tc.wantCalls > 0 && op.calls != tc.wantCalls {
-				t.Fatalf("view calls = %d, want %d", op.calls, tc.wantCalls)
+			if calls := len(fake.Calls(githubtest.OpView)); tc.wantCalls > 0 && calls != tc.wantCalls {
+				t.Fatalf("view calls = %d, want %d", calls, tc.wantCalls)
 			}
 		})
 	}
-}
-
-type changingHeadOperator struct {
-	fakeOperator
-	details        []githubcli.PRDetail
-	delay          time.Duration
-	calls          int
-	headObservedAt time.Time
-}
-
-func (o *changingHeadOperator) ViewPullRequest(ctx context.Context, _ repo.Repository, _ int) (githubcli.PRDetail, error) {
-	if o.calls > 0 && len(o.details) > 1 {
-		timer := time.NewTimer(o.delay)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return githubcli.PRDetail{}, ctx.Err()
-		case <-timer.C:
-		}
-		o.details = o.details[1:]
-		o.headObservedAt = time.Now()
-	}
-	o.calls++
-	return o.details[0], nil
 }
 
 func TestWaitForChecksRestartsGraceOnHeadChange(t *testing.T) {
@@ -707,16 +480,16 @@ func TestWaitForChecksRestartsGraceOnHeadChange(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		checks      []githubcli.StatusCheck
+		checks      []githubtest.Check
 		freshCommit bool
 		admin       bool
 		repeated    bool
 	}{
 		{name: "empty checks on changed head"},
 		{name: "empty checks after rebase", freshCommit: true},
-		{name: "passing checks on changed head", checks: []githubcli.StatusCheck{{Name: "ci", Conclusion: "success"}}},
-		{name: "passing checks after rebase", checks: []githubcli.StatusCheck{{Name: "ci", Conclusion: "success"}}, freshCommit: true},
-		{name: "admin failure on changed head", checks: []githubcli.StatusCheck{{Name: "ci", Conclusion: "failure"}}, admin: true},
+		{name: "passing checks on changed head", checks: []githubtest.Check{{Name: "ci", Conclusion: "success"}}},
+		{name: "passing checks after rebase", checks: []githubtest.Check{{Name: "ci", Conclusion: "success"}}, freshCommit: true},
+		{name: "admin failure on changed head", checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}}, admin: true},
 		{name: "grace restarts on every head change", repeated: true},
 	}
 	for _, tc := range tests {
@@ -727,21 +500,28 @@ func TestWaitForChecksRestartsGraceOnHeadChange(t *testing.T) {
 			cfg.CheckGrace = 20 * time.Millisecond
 			cfg.CheckTimeout = time.Second
 			cfg.Admin = tc.admin
-			details := []githubcli.PRDetail{{HeadRefOid: "sha-old", StatusCheckRollup: []githubcli.StatusCheck{{Name: "ci", Status: "in_progress"}}}}
+			running := []githubtest.Check{{Name: "ci"}}
+			fake := githubWithPR(githubtest.PR{Number: 1, HeadSHA: "sha-old", Checks: running})
+			// Each new head lands only after the grace period for the previous one has passed.
+			delay := cfg.CheckGrace + 10*time.Millisecond
 			if tc.repeated {
-				details = append(details, githubcli.PRDetail{HeadRefOid: "sha-intermediate", StatusCheckRollup: []githubcli.StatusCheck{{Name: "ci", Status: "in_progress"}}})
+				fake.After(delay, func() { fake.Push(1, "sha-intermediate", running) })
+				delay *= 2
 			}
-			details = append(details, githubcli.PRDetail{HeadRefOid: "sha-new", StatusCheckRollup: tc.checks})
-			op := &changingHeadOperator{details: details, delay: cfg.CheckGrace + 10*time.Millisecond}
+			var newHeadPushedAt time.Time
+			fake.After(delay, func() {
+				newHeadPushedAt = time.Now()
+				fake.Push(1, "sha-new", tc.checks)
+			})
 
-			result, err := waitForChecks(context.Background(), op, testRepo, 1, tc.freshCommit, cfg, testLogger(), nopProgress{})
+			result, err := waitForChecks(context.Background(), fake, testRepo, 1, tc.freshCommit, cfg, testLogger(), nopProgress{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
 			if result.HeadSHA != "sha-new" {
 				t.Fatalf("HeadSHA = %q, want sha-new", result.HeadSHA)
 			}
-			if elapsed := time.Since(op.headObservedAt); elapsed < cfg.CheckGrace {
+			if elapsed := time.Since(newHeadPushedAt); elapsed < cfg.CheckGrace {
 				t.Fatalf("trusted new head after %s, want at least %s", elapsed, cfg.CheckGrace)
 			}
 			if tc.admin && !reflect.DeepEqual(result.Failed, []checkFailure{{Name: "ci", Conclusion: "failure"}}) {
@@ -751,40 +531,27 @@ func TestWaitForChecksRestartsGraceOnHeadChange(t *testing.T) {
 	}
 }
 
-// repeatingRunsOperator returns the same workflow runs on every listing.
-type repeatingRunsOperator struct {
-	fakeOperator
-	runs  []githubcli.WorkflowRun
-	calls int
-}
-
-func (r *repeatingRunsOperator) ListWorkflowRuns(context.Context, repo.Repository, string) ([]githubcli.WorkflowRun, error) {
-	r.calls++
-	return r.runs, nil
-}
-
 func TestWaitForPostMergeCIWithoutRunsForMergeCommit(t *testing.T) {
 	t.Parallel()
 
-	pushHistory := githubcli.WorkflowRun{Name: "CI", Event: "push", Status: "completed", Conclusion: "success", HeadSHA: "older-sha"}
-	dependabotUpdate := githubcli.WorkflowRun{Name: "go_modules in /. - Update #1", Event: "dynamic", Status: "in_progress", HeadSHA: "abc123"}
+	pushHistory := githubtest.Run{Name: "CI", Event: "push", Conclusion: "success", HeadSHA: "older-sha"}
+	dependabotUpdate := githubtest.Run{Name: "go_modules in /. - Update #1", Event: "dynamic", HeadSHA: "abc123"}
 
 	tests := []struct {
 		name        string
-		runs        []githubcli.WorkflowRun
+		runs        []githubtest.Run
 		grace       time.Duration
 		timeout     time.Duration
 		require     bool
 		wantErrIs   error
-		wantCalls   int
 		wantMinWait time.Duration
 	}{
-		{name: "no push history still waits for grace", runs: []githubcli.WorkflowRun{{Name: "Nightly", Event: "schedule", Status: "completed", Conclusion: "success", HeadSHA: "older-sha"}}, grace: 20 * time.Millisecond, timeout: time.Hour, wantMinWait: 20 * time.Millisecond},
+		{name: "no push history still waits for grace", runs: []githubtest.Run{{Name: "Nightly", Event: "schedule", Conclusion: "success", HeadSHA: "older-sha"}}, grace: 20 * time.Millisecond, timeout: time.Hour, wantMinWait: 20 * time.Millisecond},
 		{name: "no runs at all still waits for grace", grace: 20 * time.Millisecond, timeout: time.Hour, wantMinWait: 20 * time.Millisecond},
-		{name: "push CI that never starts continues after grace", runs: []githubcli.WorkflowRun{pushHistory}, grace: 20 * time.Millisecond, timeout: time.Hour, wantMinWait: 20 * time.Millisecond},
-		{name: "push CI that never starts continues at timeout before grace", runs: []githubcli.WorkflowRun{pushHistory}, grace: time.Hour, timeout: 20 * time.Millisecond, wantMinWait: 20 * time.Millisecond},
-		{name: "managed dynamic runs are not waited on", runs: []githubcli.WorkflowRun{pushHistory, dependabotUpdate}, grace: 20 * time.Millisecond, timeout: time.Hour, wantMinWait: 20 * time.Millisecond},
-		{name: "required post-merge CI times out", runs: []githubcli.WorkflowRun{pushHistory}, grace: time.Millisecond, timeout: 20 * time.Millisecond, require: true, wantErrIs: ErrPostMergeTimeout},
+		{name: "push CI that never starts continues after grace", runs: []githubtest.Run{pushHistory}, grace: 20 * time.Millisecond, timeout: time.Hour, wantMinWait: 20 * time.Millisecond},
+		{name: "push CI that never starts continues at timeout before grace", runs: []githubtest.Run{pushHistory}, grace: time.Hour, timeout: 20 * time.Millisecond, wantMinWait: 20 * time.Millisecond},
+		{name: "managed dynamic runs are not waited on", runs: []githubtest.Run{pushHistory, dependabotUpdate}, grace: 20 * time.Millisecond, timeout: time.Hour, wantMinWait: 20 * time.Millisecond},
+		{name: "required post-merge CI times out", runs: []githubtest.Run{pushHistory}, grace: time.Millisecond, timeout: 20 * time.Millisecond, require: true, wantErrIs: ErrPostMergeTimeout},
 		{name: "required post-merge CI ignores missing push history", grace: time.Millisecond, timeout: 20 * time.Millisecond, require: true, wantErrIs: ErrPostMergeTimeout},
 	}
 
@@ -792,12 +559,12 @@ func TestWaitForPostMergeCIWithoutRunsForMergeCommit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			op := &repeatingRunsOperator{runs: tc.runs}
+			fake := githubWithRuns(tc.runs...)
 			cfg := Config{PollInterval: time.Millisecond, PostMergeTimeout: tc.timeout, PostMergeGrace: tc.grace, RequirePostMergeCI: tc.require}
 			log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 			start := time.Now()
-			err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", cfg, log, nopProgress{})
+			err := waitForPostMergeCI(context.Background(), fake, testRepo, "main", "abc123", cfg, log, nopProgress{})
 			elapsed := time.Since(start)
 
 			if tc.wantErrIs != nil {
@@ -806,9 +573,6 @@ func TestWaitForPostMergeCIWithoutRunsForMergeCommit(t *testing.T) {
 				}
 			} else if err != nil {
 				t.Fatalf("unexpected error: %v", err)
-			}
-			if tc.wantCalls > 0 && op.calls != tc.wantCalls {
-				t.Fatalf("list calls = %d, want %d", op.calls, tc.wantCalls)
 			}
 			if elapsed < tc.wantMinWait {
 				t.Fatalf("returned after %s, want at least %s", elapsed, tc.wantMinWait)
@@ -822,27 +586,25 @@ func TestWaitForPostMergeCIDetectsLatePushRunWithoutPushHistory(t *testing.T) {
 
 	tests := []struct {
 		name string
-		runs []githubcli.WorkflowRun
+		runs []githubtest.Run
 	}{
 		{name: "empty snapshot"},
-		{name: "only scheduled runs", runs: []githubcli.WorkflowRun{{Name: "Nightly", Event: "schedule", HeadSHA: "older-sha"}}},
-		{name: "only manual runs", runs: []githubcli.WorkflowRun{{Name: "Manual", Event: "workflow_dispatch", HeadSHA: "older-sha"}}},
-		{name: "only managed runs", runs: []githubcli.WorkflowRun{{Name: "Dependabot", Event: "dynamic", HeadSHA: "abc123", Status: "completed", Conclusion: "failure"}}},
+		{name: "only scheduled runs", runs: []githubtest.Run{{Name: "Nightly", Event: "schedule", HeadSHA: "older-sha"}}},
+		{name: "only manual runs", runs: []githubtest.Run{{Name: "Manual", Event: "workflow_dispatch", HeadSHA: "older-sha"}}},
+		{name: "only managed runs", runs: []githubtest.Run{{Name: "Dependabot", Event: "dynamic", HeadSHA: "abc123", Conclusion: "failure"}}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			op := &fakeOperator{runResults: map[string][][]githubcli.WorkflowRun{
-				"main": {
-					tc.runs,
-					{{Name: "CI", Event: "push", HeadSHA: "abc123", Status: "in_progress"}},
-					{{Name: "CI", Event: "push", HeadSHA: "abc123", Status: "completed", Conclusion: "failure"}},
-				},
-			}}
+			fake := githubWithRuns(tc.runs...)
+			fake.After(5*time.Millisecond, func() {
+				fake.AddRun("main", githubtest.Run{Name: "CI", Event: "push", HeadSHA: "abc123", Conclusion: "failure", After: 5 * time.Millisecond})
+			})
 			cfg := testConfig()
-			cfg.PostMergeGrace = 50 * time.Millisecond
-			err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", cfg, testLogger(), nopProgress{})
+			cfg.PostMergeTimeout = 5 * time.Second
+			cfg.PostMergeGrace = time.Second
+			err := waitForPostMergeCI(context.Background(), fake, testRepo, "main", "abc123", cfg, testLogger(), nopProgress{})
 			if err == nil || !strings.Contains(err.Error(), `post-merge run "CI" failed`) {
 				t.Fatalf("error = %v, want late push failure", err)
 			}
@@ -853,12 +615,12 @@ func TestWaitForPostMergeCIDetectsLatePushRunWithoutPushHistory(t *testing.T) {
 func TestWaitForPostMergeCIIgnoresFailedManagedRuns(t *testing.T) {
 	t.Parallel()
 
-	op := &repeatingRunsOperator{runs: []githubcli.WorkflowRun{
-		{Name: "npm_and_yarn in /. - Update #7", Event: "dynamic", Status: "completed", Conclusion: "failure", HeadSHA: "abc123"},
-		{Name: "CI", Event: "push", Status: "completed", Conclusion: "success", HeadSHA: "abc123"},
-	}}
+	fake := githubWithRuns(
+		githubtest.Run{Name: "npm_and_yarn in /. - Update #7", Event: "dynamic", Conclusion: "failure", HeadSHA: "abc123"},
+		githubtest.Run{Name: "CI", Event: "push", Conclusion: "success", HeadSHA: "abc123"},
+	)
 	cfg := Config{PollInterval: time.Millisecond, PostMergeTimeout: time.Second, PostMergeGrace: time.Second}
-	if err := waitForPostMergeCI(context.Background(), op, testRepo, "main", "abc123", cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nopProgress{}); err != nil {
+	if err := waitForPostMergeCI(context.Background(), fake, testRepo, "main", "abc123", cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nopProgress{}); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }

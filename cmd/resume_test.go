@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/executor"
-	"github.com/JakeTRogers/depflow/internal/githubcli"
+	"github.com/JakeTRogers/depflow/internal/githubtest"
 	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/spf13/cobra"
@@ -154,10 +155,8 @@ func TestExecuteWritesResumePlanAfterFailure(t *testing.T) {
 	t.Parallel()
 
 	// planFileFixture plans #13, #10, #11; #13 fails CI, so #10 and #11 are never attempted.
-	failing := &fakeExecuteOperator{viewResults: []githubcli.PRDetail{
-		{Number: 13, State: "OPEN", Mergeable: "MERGEABLE", HeadRefName: "branch", BaseRefName: "main"},
-		{Number: 13, State: "OPEN", Mergeable: "MERGEABLE", HeadRefName: "branch", BaseRefName: "main", StatusCheckRollup: []githubcli.StatusCheck{{Name: "ci", Conclusion: "failure"}}},
-	}}
+	failing := fakeGitHub(planFileFixture())
+	failCI(failing, 13)
 	dir := filepath.Join(t.TempDir(), "my plans")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatalf("Mkdir() error = %v", err)
@@ -210,7 +209,7 @@ func TestExecuteWritesResumePlanAfterFailure(t *testing.T) {
 		t.Fatalf("resume plan repo = %q picks = %v, want github.com/owner/repo [13 10 11]", parsed.Repo, picks)
 	}
 
-	resumed := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: &fakeExecuteOperator{}}, "",
+	resumed := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: githubtest.New()}, "",
 		"--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
 	if resumed.err != nil || !strings.Contains(resumed.stdout, "Dry run: 3 PR(s) would be processed in this order:") || !strings.Contains(resumed.stdout, "1. #13 [ci]") {
 		t.Fatalf("resumed dry run = %v:\n%s", resumed.err, resumed.stdout)
@@ -221,7 +220,7 @@ func TestExecuteWritesNoResumePlanAfterSuccess(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: &fakeExecuteOperator{}, resumeDir: dir}, "",
+	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: fakeGitHub(planFileFixture()), resumeDir: dir}, "",
 		"--repo", "owner/repo", "--limit", "1", "execute")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v\n%s", run.err, run.stdout)
@@ -235,26 +234,17 @@ func TestExecuteWritesNoResumePlanAfterSuccess(t *testing.T) {
 func TestExecuteSkipFailedContinuesAndResumesFailedPRs(t *testing.T) {
 	t.Parallel()
 
-	open := func(number int, conclusion string) githubcli.PRDetail {
-		return githubcli.PRDetail{Number: number, State: "OPEN", Mergeable: "MERGEABLE", HeadRefName: "branch", BaseRefName: "main", StatusCheckRollup: []githubcli.StatusCheck{{Name: "ci", Conclusion: conclusion}}}
-	}
 	// planFileFixture plans #13, #10, #11: #13 fails CI and is set aside, #10 and #11 merge.
-	operator := &fakeExecuteOperator{
-		viewResults: []githubcli.PRDetail{
-			open(13, "success"), open(13, "failure"),
-			open(10, "success"), open(10, "success"), open(10, "success"), {Number: 10, State: "MERGED", MergeCommit: githubcli.MergeCommit{OID: "sha-10"}},
-			open(11, "success"), open(11, "success"), open(11, "success"),
-		},
-		runResults: map[string][][]githubcli.WorkflowRun{"main": {{{Name: "CI", Event: "push", Status: "completed", Conclusion: "success", HeadSHA: "sha-10"}}}},
-	}
+	operator := fakeGitHub(planFileFixture())
+	failCI(operator, 13)
 	dir := t.TempDir()
 	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator, resumeDir: dir}, "",
 		"--repo", "owner/repo", "execute", "--skip-failed", "--post-merge-delay", "1ms")
 	if !errors.Is(run.err, executor.ErrExecutionFailed) || !strings.Contains(run.err.Error(), "1 PR(s) set aside after failing: #13") {
 		t.Fatalf("error = %v, want set-aside error", run.err)
 	}
-	if len(operator.mergedRepos) != 2 {
-		t.Fatalf("merges = %d, want 2", len(operator.mergedRepos))
+	if merges := fmt.Sprint(operator.Calls(githubtest.OpMerge)); merges != "[merge #10 merge #11]" {
+		t.Fatalf("merges = %s, want #10 and #11", merges)
 	}
 	hintPrefix := "To continue, run: depflow --repo=owner/repo --post-merge-delay=1ms --skip-failed execute --plan "
 	if runtime.GOOS == "windows" {
