@@ -1,3 +1,15 @@
+## v3.0.1 (2026-12-11)
+
+### Fix
+
+- **githubcli**: report the cancellation that kills a running gh
+
+### Refactor
+
+- **executor**: move the merge preflight out of cmd
+- parse the merge method once into merge.Method
+- **merge**: add the merge.Method value type
+
 ## v3.0.0 (2026-12-11)
 
 ### BREAKING CHANGE
