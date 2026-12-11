@@ -343,6 +343,35 @@ func TestRunPostMergeDelayHonorsContextCancellation(t *testing.T) {
 	})
 }
 
+func TestRunCancelledWhileConfirmingAMergeRecordsItMerged(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(openPR(1), openPR(2))
+		// PR #1 merges at once; the view that confirms it, after the 5s post-merge delay, hangs.
+		fake.After(time.Second, func() { fake.Hang(githubtest.OpView) })
+
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		defer time.AfterFunc(30*time.Second, cancel).Stop()
+
+		start := time.Now()
+		result, err := Run(ctx, fake, planOf(1, 2), testRepo, testConfig(), testLogger(), nopProgress{})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error: got %v, want %v", err, context.Canceled)
+		}
+		if errors.Is(err, ErrExecutionFailed) {
+			t.Fatalf("error = %v, want the cancellation, not an execution failure", err)
+		}
+		if elapsed := time.Since(start); elapsed != 30*time.Second {
+			t.Fatalf("Run returned after %s, want 30s", elapsed)
+		}
+		if len(result.Processed) != 1 || result.Processed[0].Outcome != OutcomeMerged {
+			t.Fatalf("processed: got %+v, want PR #1 %s", result.Processed, OutcomeMerged)
+		}
+	})
+}
+
 func TestRunNilLoggerUsesNoopLogger(t *testing.T) {
 	t.Parallel()
 
