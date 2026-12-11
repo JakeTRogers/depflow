@@ -508,6 +508,11 @@ func TestExecutePlanFileErrors(t *testing.T) {
 			want: "flag --change-kind cannot be used with --plan",
 		},
 		{
+			name: "dependency-type flag",
+			args: []string{"--repo", "owner/repo", "execute", "--plan", validPlan, "--dependency-type", "development"},
+			want: "flag --dependency-type cannot be used with --plan",
+		},
+		{
 			name: "edit and plan",
 			args: []string{"--repo", "owner/repo", "execute", "--plan", validPlan, "--edit"},
 			want: "--edit cannot be combined with --plan",

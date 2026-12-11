@@ -7,9 +7,11 @@ import (
 )
 
 // FilterOptions describes the operator-selected subset of Dependabot PRs to act on.
-// Allow-list fields (ChangeKinds, Ecosystems, Dependencies) impose no restriction when empty.
+// Allow-list fields (ChangeKinds, DependencyTypes, Ecosystems, Dependencies) impose no restriction
+// when empty.
 type FilterOptions struct {
 	ChangeKinds         []ChangeKind
+	DependencyTypes     []DependencyType
 	Ecosystems          []string
 	ExcludeEcosystems   []string
 	Dependencies        []string
@@ -52,6 +54,10 @@ func exclusionReason(pr PR, opts FilterOptions) (string, bool) {
 		if !containsChangeKind(opts.ChangeKinds, kind) {
 			return fmt.Sprintf("change-kind %q not in --change-kind allow-list", kind), true
 		}
+	}
+
+	if len(opts.DependencyTypes) > 0 && !slices.Contains(opts.DependencyTypes, pr.Classification.DependencyType) {
+		return fmt.Sprintf("dependency type %q not in --dependency-type allow-list", pr.Classification.DependencyType), true
 	}
 
 	ecosystem := NormalizeEcosystem(pr.Classification.Ecosystem)

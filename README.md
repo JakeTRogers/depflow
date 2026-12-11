@@ -8,10 +8,11 @@ By default, `plan` and `execute` exclude major version updates and draft PRs; us
 
 ### Filtering
 
-`scan`, `plan`, and `execute` share a set of classification-based filters built from the same signals shown by `scan` (ecosystem, dependency name, labels, grouping):
+`scan`, `plan`, and `execute` share a set of classification-based filters built from the same signals shown by `scan` (ecosystem, dependency name, dependency type, labels, grouping):
 
 - `--ecosystem` / `--exclude-ecosystem` — allow-list / deny-list by ecosystem (repeatable or comma-separated). Names are case-insensitive, `_` and `-` are interchangeable, and `dependabot.yml` names are accepted (`npm` for `npm-and-yarn`, `gomod` for `go-modules`, `mix` for `hex`, `gitsubmodule` for `submodules`). A value that matches no open Dependabot PR prints a warning on stderr listing the ecosystems found.
 - `--dependency` / `--exclude-dependency` — allow-list / deny-list by substring match against the dependency name (repeatable or comma-separated, case-insensitive)
+- `--dependency-type` — only include PRs of these [dependency types](#dependency-type-and-developer-tooling): `production`, `development`, `indirect`, or `unknown` (repeatable or comma-separated, case-insensitive). For example, `--dependency-type development` limits a run to development dependency updates. A grouped update is `development` only when every dependency in it is a development dependency, so a group that mixes development and production dependencies is excluded. A PR whose dependency type could not be read is `unknown`, and is excluded unless `unknown` is listed.
 - `--require-label` — only include PRs that have **all** of the given labels (repeatable or comma-separated)
 - `--exclude-label` — exclude PRs that have **any** of the given labels (repeatable or comma-separated)
 - `--skip-grouped` — exclude grouped Dependabot updates
@@ -228,7 +229,7 @@ depflow 0.1.0 (linux/amd64)
 - `--repo [HOST/]OWNER/REPO` — target an explicit GitHub repository; if omitted, `gh` attempts to infer the current repository and `execute` resolves that repo before mutating operations
 - `--limit N` — maximum number of eligible Dependabot pull requests to return after classification filtering (default: 100). Discovery expands the underlying open-PR query as needed, capped at 1000 pull requests, so PRs filtered out do not count against the limit. `plan` and `execute` keep the first N PRs in processing order and report how many more were cut; plan files list the cut PRs as `skip` lines. `scan` keeps the first N by PR number.
 - `-v, --verbose` — increase execute log verbosity (`-v` for info, `-vv` for debug, `-vvv` for trace)
-- `--ecosystem`, `--exclude-ecosystem`, `--dependency`, `--exclude-dependency`, `--require-label`, `--exclude-label`, `--skip-grouped`, `--security-only` — see [Filtering](#filtering); shared by `scan`, `plan`, and `execute`
+- `--ecosystem`, `--exclude-ecosystem`, `--dependency`, `--exclude-dependency`, `--dependency-type`, `--require-label`, `--exclude-label`, `--skip-grouped`, `--security-only` — see [Filtering](#filtering); shared by `scan`, `plan`, and `execute`
 
 ## Output Conventions
 
@@ -259,6 +260,7 @@ depflow --repo owner/repo --limit 25 scan
 depflow --repo owner/repo plan
 depflow --repo owner/repo plan --change-kind=all
 depflow --repo owner/repo plan --ecosystem npm-and-yarn --skip-grouped
+depflow --repo owner/repo plan --dependency-type development
 depflow --repo owner/repo execute --dry-run
 depflow --repo owner/repo execute --dry-run --change-kind=all
 depflow --repo owner/repo execute --exclude-label do-not-merge --require-label dependencies

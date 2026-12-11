@@ -303,3 +303,35 @@ func TestNormalizeMarksDeveloperToolingByDependencyTypeOrKeyword(t *testing.T) {
 		})
 	}
 }
+
+func TestParseDependencyType(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		input  string
+		want   DependencyType
+		wantOk bool
+	}{
+		{input: "production", want: DependencyProduction, wantOk: true},
+		{input: " Development ", want: DependencyDevelopment, wantOk: true},
+		{input: "INDIRECT", want: DependencyIndirect, wantOk: true},
+		{input: "unknown", want: DependencyUnknown, wantOk: true},
+		{input: "direct:development", wantOk: false},
+		{input: "", wantOk: false},
+		{input: "bogus", wantOk: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.input, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := ParseDependencyType(test.input)
+			if ok != test.wantOk {
+				t.Fatalf("ParseDependencyType(%q) ok = %t, want %t", test.input, ok, test.wantOk)
+			}
+			if ok && got != test.want {
+				t.Fatalf("ParseDependencyType(%q) = %q, want %q", test.input, got, test.want)
+			}
+		})
+	}
+}

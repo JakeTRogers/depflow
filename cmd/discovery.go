@@ -291,9 +291,51 @@ func parseChangeKinds(values []string) ([]dependabot.ChangeKind, error) {
 	return kinds, nil
 }
 
+// dependencyTypesFlag is the --dependency-type allow-list. Like a string slice flag it is
+// repeatable and comma-separated, but it rejects any value that is not a dependency type while
+// the flags are parsed, before a command runs.
+type dependencyTypesFlag struct {
+	types *[]dependabot.DependencyType
+}
+
+func (f dependencyTypesFlag) Set(value string) error {
+	for part := range strings.SplitSeq(value, ",") {
+		dependencyType, ok := dependabot.ParseDependencyType(part)
+		if !ok {
+			return fmt.Errorf("%q must be production, development, indirect, or unknown", strings.TrimSpace(part))
+		}
+		*f.types = append(*f.types, dependencyType)
+	}
+	return nil
+}
+
+func (f dependencyTypesFlag) String() string {
+	values := make([]string, 0, len(*f.types))
+	for _, dependencyType := range *f.types {
+		values = append(values, string(dependencyType))
+	}
+	return strings.Join(values, ",")
+}
+
+func (dependencyTypesFlag) Type() string {
+	return "strings"
+}
+
+// dependencyTypeCompletions provides shell completion for the --dependency-type flag values.
+var dependencyTypeCompletions = cobra.FixedCompletions(
+	[]string{
+		cobra.CompletionWithDesc(string(dependabot.DependencyProduction), "direct dependencies declared for production use"),
+		cobra.CompletionWithDesc(string(dependabot.DependencyDevelopment), "direct dependencies declared for development only"),
+		cobra.CompletionWithDesc(string(dependabot.DependencyIndirect), "transitive dependencies"),
+		cobra.CompletionWithDesc(string(dependabot.DependencyUnknown), "updates whose commit metadata gives no dependency type"),
+	},
+	cobra.ShellCompDirectiveNoFileComp,
+)
+
 func buildFilterOptions(opts *commandOptions, changeKinds []dependabot.ChangeKind, includeDrafts, applyDraftFilter bool) dependabot.FilterOptions {
 	return dependabot.FilterOptions{
 		ChangeKinds:         changeKinds,
+		DependencyTypes:     opts.dependencyTypes,
 		Ecosystems:          opts.ecosystems,
 		ExcludeEcosystems:   opts.excludeEcosystems,
 		Dependencies:        opts.dependencies,

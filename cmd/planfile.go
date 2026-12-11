@@ -30,6 +30,7 @@ var planFileConflictingFlags = []string{
 	"exclude-dependency",
 	"require-label",
 	"exclude-label",
+	"dependency-type",
 	"skip-grouped",
 	"security-only",
 	"change-kind",
