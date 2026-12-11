@@ -9,6 +9,7 @@ import (
 	"github.com/JakeTRogers/depflow/internal/config"
 	"github.com/JakeTRogers/depflow/internal/dependabot"
 	"github.com/JakeTRogers/depflow/internal/executor"
+	"github.com/JakeTRogers/depflow/internal/planfile"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/progress"
 	"github.com/JakeTRogers/depflow/internal/repo"
@@ -168,33 +169,33 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 
 // runResolvedPlanFile reports what changed since a plan file was written, then dry-runs or
 // executes it in file order.
-func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, res planFileResolution, repository repo.Repository, reportUnlisted bool) error {
+func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, res planfile.Resolution, repository repo.Repository, reportUnlisted bool) error {
 	out := cmd.OutOrStdout()
 	if err := writePlanFileNotices(out, res, reportUnlisted); err != nil {
 		return err
 	}
 
-	if res.picked == 0 {
+	if res.Picked == 0 {
 		return printLine(out, noPickLinesMessage)
 	}
-	if len(res.plan.Items) == 0 {
+	if len(res.Plan.Items) == 0 {
 		return printLine(out, noOpenPickedPRsMessage)
 	}
 
 	// Bucket reasons describe the planner's ordering, which the file overrides, so list only
 	// the file order.
 	if execOpts.dryRun {
-		if err := printPlanOrder(out, fmt.Sprintf(dryRunHeaderFormat, len(res.plan.Items)), res.plan); err != nil {
+		if err := printPlanOrder(out, fmt.Sprintf(dryRunHeaderFormat, len(res.Plan.Items)), res.Plan); err != nil {
 			return err
 		}
-		_, _, err := prepareMerge(cmd, deps, execOpts, res.plan, repository)
+		_, _, err := prepareMerge(cmd, deps, execOpts, res.Plan, repository)
 		return err
 	}
-	if err := printPlanOrder(out, fmt.Sprintf("Processing %d PR(s) in this order:\n", len(res.plan.Items)), res.plan); err != nil {
+	if err := printPlanOrder(out, fmt.Sprintf("Processing %d PR(s) in this order:\n", len(res.Plan.Items)), res.Plan); err != nil {
 		return err
 	}
 
-	return runPlan(cmd, deps, opts, execOpts, res.plan, repository)
+	return runPlan(cmd, deps, opts, execOpts, res.Plan, repository)
 }
 
 // runPlan dry-runs or executes plan against target. A zero target is resolved only once there is

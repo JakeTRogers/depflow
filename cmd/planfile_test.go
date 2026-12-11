@@ -723,7 +723,7 @@ func TestPlanFileRepoLineMustMatchTheTargetRepository(t *testing.T) {
 			name:     "unparseable repo line",
 			repoLine: "repo a/b/c/d",
 			args:     []string{"--repo", "owner/repo"},
-			mismatch: "plan file is for a/b/c/d but the target repository is github.com/owner/repo",
+			mismatch: `plan file repo line: invalid repository "a/b/c/d" (want [HOST/]OWNER/REPO)`,
 		},
 	}
 	for _, test := range tests {

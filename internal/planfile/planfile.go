@@ -1,4 +1,4 @@
-// Package planfile renders and parses editable depflow plan files.
+// Package planfile renders, parses and resolves editable depflow plan files.
 //
 // A plan file lists one PR per line in execution order, in the style of a git rebase todo list:
 //
@@ -7,7 +7,7 @@
 //	skip #40 [major] Bump foo from 1.4.0 to 2.0.0
 //
 // Only the command, PR number, and optional [bucket] token are read back; the rest of each line
-// is informational.
+// is informational. Resolve turns the pick lines into a plan of open Dependabot PRs.
 package planfile
 
 import (
@@ -42,8 +42,9 @@ const maxLineBytes = 1024 * 1024
 type Entry struct {
 	Action Action
 	Number int
-	// Bucket is the planner bucket recorded when the plan was written, or empty if absent.
-	Bucket string
+	// Bucket is the planner bucket recorded when the plan was written, in lowercase, or empty if
+	// absent. It may name a bucket the planner no longer has, such as infra-sensitive.
+	Bucket planner.Bucket
 	Line   int
 }
 
@@ -198,7 +199,9 @@ func parseAction(command string) (Action, bool) {
 	}
 }
 
-func parseBucket(rest []string) string {
+// parseBucket reads the [bucket] token that follows the PR number. A name the planner does not
+// have still parses, so a plan file written by an older depflow keeps working.
+func parseBucket(rest []string) planner.Bucket {
 	if len(rest) == 0 {
 		return ""
 	}
@@ -206,5 +209,5 @@ func parseBucket(rest []string) string {
 	if len(token) < 3 || !strings.HasPrefix(token, "[") || !strings.HasSuffix(token, "]") {
 		return ""
 	}
-	return token[1 : len(token)-1]
+	return planner.Bucket(strings.ToLower(token[1 : len(token)-1]))
 }
