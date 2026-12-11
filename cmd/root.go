@@ -9,16 +9,12 @@ import (
 	"syscall"
 
 	"github.com/JakeTRogers/depflow/internal/dependabot"
+	"github.com/JakeTRogers/depflow/internal/discovery"
 	"github.com/JakeTRogers/depflow/internal/executor"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 )
-
-type prLister interface {
-	ListOpenPullRequests(ctx context.Context, repository repo.Repository, limit int) ([]githubcli.PullRequest, error)
-	FirstCommitMessages(ctx context.Context, repository repo.Repository, numbers []int) (map[int]string, error)
-}
 
 type prOperator interface {
 	executor.Operator
@@ -29,17 +25,12 @@ type repoResolver interface {
 	ResolveRepo(ctx context.Context) (repo.Repository, error)
 }
 
-type alertLister interface {
-	ListOpenDependabotAlerts(ctx context.Context, repository repo.Repository) ([]githubcli.DependabotAlert, error)
-}
-
 type commandDeps struct {
-	lister   prLister
+	// lister reads the open PRs, first commits and Dependabot alerts that discovery classifies.
+	lister   discovery.Source
 	operator prOperator
 	resolver repoResolver
 	editor   planEditor
-	// alerts reads Dependabot security alerts; nil leaves every PR's security status unknown.
-	alerts alertLister
 	// resumeDir is where execute writes a resume plan after stopping early; empty disables it.
 	resumeDir string
 	// getenv reads the environment, such as GH_HOST; nil reads an empty environment.
@@ -72,7 +63,6 @@ func defaultDeps() (commandDeps, error) {
 		operator:  client,
 		resolver:  client,
 		editor:    newTerminalEditor(),
-		alerts:    client,
 		resumeDir: os.TempDir(),
 		getenv:    os.Getenv,
 	}, nil

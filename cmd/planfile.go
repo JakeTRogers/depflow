@@ -142,7 +142,7 @@ func planFromFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, ta
 		return planfile.Resolution{}, repo.Repository{}, err
 	}
 
-	prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, repository)
+	prs, err := discover(cmd.Context(), deps, opts, repository)
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, err
 	}
@@ -183,7 +183,7 @@ func parsePlanFilePath(path string) (file planfile.File, err error) {
 // is zero, to a temporary file, lets the user edit it, and resolves the result. ok is false when
 // there was nothing to edit and a message was printed.
 func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, changeKinds []dependabot.ChangeKind, includeDrafts bool) (res planfile.Resolution, repository repo.Repository, ok bool, err error) {
-	prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, target)
+	prs, err := discover(cmd.Context(), deps, opts, target)
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}

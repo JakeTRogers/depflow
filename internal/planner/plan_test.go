@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/githubcli"
 )
 
 func TestBuildOrdersByBucket(t *testing.T) {
@@ -338,8 +337,8 @@ func TestBuildOrdersFormerInfraKeywordsByChangeKind(t *testing.T) {
 
 	normalize := func(number int, title, headRef string) dependabot.PR {
 		t.Helper()
-		pr, ok := dependabot.Normalize(githubcli.PullRequest{
-			Number: number, Title: title, HeadRefName: headRef, Author: githubcli.PullRequestAuthor{Login: "dependabot[bot]"},
+		pr, ok := dependabot.Normalize(dependabot.RawPR{
+			Number: number, Title: title, HeadRef: headRef, Author: "dependabot[bot]",
 		})
 		if !ok {
 			t.Fatalf("Normalize(%q) ok = false", title)

@@ -96,7 +96,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repository, false)
 			}
 
-			prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, target)
+			prs, err := discover(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}

@@ -417,6 +417,42 @@ func TestExecutePlanFileBlocksPicksThatBecameMajor(t *testing.T) {
 	}
 }
 
+func TestExecutePlanFileAcceptsRetiredInfraSensitiveBucket(t *testing.T) {
+	t.Parallel()
+
+	path := writeTestPlan(t,
+		"repo owner/repo",
+		"pick #22 [infra-sensitive] Bump @aws-sdk/client-s3 from 3.600.0 to 3.600.1",
+		"pick #21 [developer-tooling] ruff",
+	)
+	// #21 is developer tooling only because its first commit says it is a development
+	// dependency; #22's name once matched an infra-sensitive keyword.
+	lister := &fakeLister{
+		pullRequests: []githubcli.PullRequest{
+			dependabotPullRequest(21, "build(deps-dev): bump ruff from 0.15.8 to 0.15.9 in the ci group", "dependabot/uv/ci-afcc854bc3", false),
+			dependabotPullRequest(22, "Bump @aws-sdk/client-s3 from 3.600.0 to 3.600.1", "dependabot/npm_and_yarn/aws-sdk/client-s3-3.600.1", false),
+		},
+		commitMessages: map[int]string{21: developmentCommitMessage},
+	}
+	operator := githubtest.New()
+	run := runWithDeps(t, commandDeps{lister: lister, operator: operator}, "", "--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
+	if run.err != nil {
+		t.Fatalf("Execute() error = %v", run.err)
+	}
+
+	for _, fragment := range []string{
+		"Warning: #22 is now [patch], was [infra-sensitive] when planned\n",
+		"Dry run: 2 PR(s) would be processed in this order:",
+		"1. #22 [patch]",
+		"2. #21 [developer-tooling]",
+	} {
+		if !strings.Contains(run.stdout, fragment) {
+			t.Fatalf("stdout missing %q:\n%s", fragment, run.stdout)
+		}
+	}
+	assertOperatorUnused(t, operator)
+}
+
 func TestExecutePlanFileNothingToDo(t *testing.T) {
 	t.Parallel()
 

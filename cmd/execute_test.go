@@ -31,17 +31,28 @@ func (f *fakeRepoResolver) ResolveRepo(_ context.Context) (repo.Repository, erro
 	return repo.Parse(f.repo, repo.DefaultHost)
 }
 
-// fakeGitHub returns an in-memory GitHub holding lister's PRs as open, mergeable and up to date
-// with passing checks, where merging into main starts post-merge CI that passes.
+// fakeGitHub returns an in-memory GitHub holding lister's PRs, first commits included, as open,
+// mergeable and up to date with passing checks, where merging into main starts post-merge CI that
+// passes.
 func fakeGitHub(lister *fakeLister) *githubtest.GitHub {
 	fake := githubtest.New()
 	for _, pr := range lister.pullRequests {
+		var labels []string
+		for _, label := range pr.Labels {
+			labels = append(labels, label.Name)
+		}
 		fake.AddPR(githubtest.PR{
-			Number:      pr.Number,
-			Title:       pr.Title,
-			HeadRefName: pr.HeadRefName,
-			BaseRefName: pr.BaseRefName,
-			Checks:      []githubtest.Check{{Name: "ci", Conclusion: "success"}},
+			Number:             pr.Number,
+			Title:              pr.Title,
+			Body:               pr.Body,
+			URL:                pr.URL,
+			Author:             pr.Author.Login,
+			Labels:             labels,
+			Draft:              pr.IsDraft,
+			FirstCommitMessage: lister.commitMessages[pr.Number],
+			HeadRefName:        pr.HeadRefName,
+			BaseRefName:        pr.BaseRefName,
+			Checks:             []githubtest.Check{{Name: "ci", Conclusion: "success"}},
 		})
 	}
 	fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "success"})

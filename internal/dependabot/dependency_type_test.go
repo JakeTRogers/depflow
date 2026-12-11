@@ -4,8 +4,6 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/JakeTRogers/depflow/internal/githubcli"
 )
 
 // Commit messages below are first commits of real Dependabot PRs, trimmed of release-note links.
@@ -134,11 +132,11 @@ Signed-off-by: dependabot[bot] <support@github.com>`
 func normalizeWithCommit(t *testing.T, title, headRef, commitMessage string) Classification {
 	t.Helper()
 
-	pr, ok := Normalize(githubcli.PullRequest{
+	pr, ok := Normalize(RawPR{
 		Number:             1,
 		Title:              title,
-		HeadRefName:        headRef,
-		Author:             githubcli.PullRequestAuthor{Login: "app/dependabot"},
+		HeadRef:            headRef,
+		Author:             "app/dependabot",
 		FirstCommitMessage: commitMessage,
 	})
 	if !ok {

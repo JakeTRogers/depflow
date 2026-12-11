@@ -1,5 +1,5 @@
-// Package githubtest provides an in-memory GitHub for tests of code that processes pull requests
-// through gh. A test describes the repository up front, including how it changes over time, and
+// Package githubtest provides an in-memory GitHub for tests of code that discovers and processes
+// pull requests through gh. A test describes the repository up front, including how it changes over time, and
 // the fake answers every call from that state, so no test queues responses in the order a caller
 // happens to make its calls.
 //
@@ -33,6 +33,12 @@ const (
 	OpCheckMergeAllowed Op = "check-merge-allowed"
 	// OpReadCapabilities reads the merge methods the repository enables.
 	OpReadCapabilities Op = "read-capabilities"
+	// OpListPRs lists the open PRs.
+	OpListPRs Op = "list-prs"
+	// OpFirstCommits reads the first commit message of each of a set of PRs.
+	OpFirstCommits Op = "first-commits"
+	// OpListAlerts lists the repository's open Dependabot alerts.
+	OpListAlerts Op = "list-alerts"
 )
 
 // Call records one call the fake received.
@@ -53,6 +59,10 @@ type Call struct {
 	HeadSHA string
 	// Body is the comment CommentOnPR posts.
 	Body string
+	// Limit is the most PRs ListOpenPullRequests asks for.
+	Limit int
+	// Numbers are the PRs FirstCommitMessages asks about.
+	Numbers []int
 }
 
 // String names the operation and what it acted on, such as "merge #3" or "list-runs main".
@@ -71,6 +81,15 @@ func (c Call) String() string {
 type PR struct {
 	Number int
 	Title  string
+	Body   string
+	URL    string
+	// Author is the login that opened the PR, app/dependabot by default, as gh reports Dependabot.
+	Author string
+	Labels []string
+	Draft  bool
+	// FirstCommitMessage is the message of the PR's first commit, where Dependabot records the
+	// updated dependencies. A PR without one has no commit for FirstCommitMessages to report.
+	FirstCommitMessage string
 	// State defaults to OPEN.
 	State string
 	// Mergeable defaults to MERGEABLE.
@@ -112,11 +131,12 @@ type Run struct {
 	After time.Duration
 }
 
-// GitHub is an in-memory stand-in for the repository a run targets. It satisfies the executor's
-// Operator interface. The zero value is not usable; call New.
+// GitHub is an in-memory stand-in for the repository a run targets. It satisfies discovery's
+// Source port and the executor's Operator interface. The zero value is not usable; call New.
 type GitHub struct {
 	mu           sync.Mutex
 	prs          map[int]*pullRequest
+	alerts       []githubcli.DependabotAlert
 	runs         map[string][]startedRun
 	postMergeCI  map[string][]Run
 	capabilities *githubcli.MergeCapabilities
@@ -176,6 +196,10 @@ func (g *GitHub) AddPR(pr PR) {
 	if pr.BaseRefName == "" {
 		pr.BaseRefName = "main"
 	}
+	if pr.Author == "" {
+		pr.Author = "app/dependabot"
+	}
+	pr.Labels = slices.Clone(pr.Labels)
 	pr.Checks = slices.Clone(pr.Checks)
 
 	g.mu.Lock()
@@ -217,6 +241,13 @@ func (g *GitHub) AdvanceBase(base string) {
 			pr.BehindBy++
 		}
 	}
+}
+
+// AddAlert opens a Dependabot alert on the repository.
+func (g *GitHub) AddAlert(alert githubcli.DependabotAlert) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.alerts = append(g.alerts, alert)
 }
 
 // AddRun starts run on branch now.
@@ -339,6 +370,52 @@ func (g *GitHub) applyDue() {
 
 		fn()
 	}
+}
+
+// ListOpenPullRequests lists up to limit open PRs, newest first, as gh pr list does.
+func (g *GitHub) ListOpenPullRequests(ctx context.Context, repository repo.Repository, limit int) ([]githubcli.PullRequest, error) {
+	if err := g.begin(ctx, Call{Op: OpListPRs, Repo: repository, Limit: limit}); err != nil {
+		return nil, err
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var listed []githubcli.PullRequest
+	for _, pr := range g.prs {
+		if pr.State == "OPEN" {
+			listed = append(listed, pr.listed())
+		}
+	}
+	slices.SortFunc(listed, func(a, b githubcli.PullRequest) int { return b.Number - a.Number })
+	return listed[:min(limit, len(listed))], nil
+}
+
+// FirstCommitMessages reports the first commit message of each PR in numbers that has one.
+func (g *GitHub) FirstCommitMessages(ctx context.Context, repository repo.Repository, numbers []int) (map[int]string, error) {
+	if err := g.begin(ctx, Call{Op: OpFirstCommits, Repo: repository, Numbers: slices.Clone(numbers)}); err != nil {
+		return nil, err
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	messages := make(map[int]string, len(numbers))
+	for _, number := range numbers {
+		if pr, ok := g.prs[number]; ok && pr.FirstCommitMessage != "" {
+			messages[number] = pr.FirstCommitMessage
+		}
+	}
+	return messages, nil
+}
+
+// ListOpenDependabotAlerts lists the alerts AddAlert opened.
+func (g *GitHub) ListOpenDependabotAlerts(ctx context.Context, repository repo.Repository) ([]githubcli.DependabotAlert, error) {
+	if err := g.begin(ctx, Call{Op: OpListAlerts, Repo: repository}); err != nil {
+		return nil, err
+	}
+
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.alerts), nil
 }
 
 // ViewPullRequest reports PR number as it stands now.
@@ -499,6 +576,23 @@ func (pr *pullRequest) rebase() {
 	pr.BehindBy = 0
 	pr.HeadSHA += "-rebased"
 	pr.pushedAt = time.Now()
+}
+
+func (pr *pullRequest) listed() githubcli.PullRequest {
+	listed := githubcli.PullRequest{
+		Number:      pr.Number,
+		Title:       pr.Title,
+		Body:        pr.Body,
+		URL:         pr.URL,
+		IsDraft:     pr.Draft,
+		Author:      githubcli.PullRequestAuthor{Login: pr.Author},
+		HeadRefName: pr.HeadRefName,
+		BaseRefName: pr.BaseRefName,
+	}
+	for _, label := range pr.Labels {
+		listed.Labels = append(listed.Labels, githubcli.PullRequestLabel{Name: label})
+	}
+	return listed
 }
 
 func (pr *pullRequest) detail(now time.Time) githubcli.PRDetail {

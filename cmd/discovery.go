@@ -9,125 +9,38 @@ import (
 	"strings"
 
 	"github.com/JakeTRogers/depflow/internal/dependabot"
+	"github.com/JakeTRogers/depflow/internal/discovery"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/planner"
 	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
 )
 
-// discoverDependabotPRs lists target's open Dependabot PRs and classifies them. A zero target
-// leaves gh to infer the repository; its GitHub API requests then go to the repository of the
-// listed PRs' URLs, because gh api sends its {owner}/{repo} placeholders to gh's default host
-// rather than the checkout's.
-func discoverDependabotPRs(ctx context.Context, deps commandDeps, opts *commandOptions, target repo.Repository) ([]dependabot.PR, error) {
+// discover finds the open Dependabot PRs of target, or of the repository gh infers when target
+// is zero, and applies the commands' policies to the outcome: a failed list suggests --repo when
+// the user did not give it, and --security-only fails when the alerts it selects by cannot be
+// read.
+func discover(ctx context.Context, deps commandDeps, opts *commandOptions, target repo.Repository) ([]dependabot.PR, error) {
 	if opts.limit < 1 {
 		return nil, fmt.Errorf("limit must be greater than zero")
 	}
 
-	prs, err := listOpenPullRequestsForDiscovery(ctx, deps, opts, target)
+	result, err := discovery.Discover(ctx, deps.lister, discovery.Query{Repository: target, Limit: opts.limit})
 	if err != nil {
-		if target.IsZero() && !errors.Is(err, githubcli.ErrAuthRequired) {
-			return nil, fmt.Errorf("discovering open pull requests: %w; %s", err, rerunWithRepoHint("if the current repository cannot be inferred"))
+		// --repo cannot help a cancelled run, nor one where gh is not logged in.
+		if strings.TrimSpace(opts.repo) == "" && ctx.Err() == nil && !errors.Is(err, githubcli.ErrAuthRequired) {
+			return nil, fmt.Errorf("%w; %s", err, rerunWithRepoHint("if the current repository cannot be inferred"))
 		}
-		return nil, fmt.Errorf("discovering open pull requests: %w", err)
-	}
-
-	repository := target
-	if repository.IsZero() && len(prs) > 0 {
-		if fromURL, err := repo.FromPullRequestURL(prs[0].URL); err == nil {
-			repository = fromURL
-		}
-	}
-
-	prs, err = dependabotPRsWithCommitMetadata(ctx, deps, repository, prs)
-	if err != nil {
 		return nil, err
 	}
 
-	dependabotPRs := make([]dependabot.PR, 0, len(prs))
-	for _, pr := range prs {
-		dependabotPR, ok := dependabot.Normalize(pr)
-		if !ok {
-			continue
+	if opts.securityOnly && result.AlertsErr != nil {
+		if errors.Is(result.AlertsErr, discovery.ErrUnknownRepository) {
+			return nil, errors.New("--security-only needs the repository's Dependabot alerts, but its host could not be determined; pass --repo")
 		}
-		dependabotPRs = append(dependabotPRs, dependabotPR)
+		return nil, fmt.Errorf("--security-only needs read access to the repository's Dependabot alerts: %w", result.AlertsErr)
 	}
-
-	sort.Slice(dependabotPRs, func(i, j int) bool {
-		return dependabotPRs[i].Number < dependabotPRs[j].Number
-	})
-
-	if err := markSecurityUpdates(ctx, deps, opts, repository, dependabotPRs); err != nil {
-		return nil, err
-	}
-
-	return dependabotPRs, nil
-}
-
-// dependabotPRsWithCommitMetadata keeps the Dependabot PRs among prs and attaches each one's first
-// commit message, whose metadata block records the dependency type. When the messages cannot be
-// read, or repository is unknown, the PRs keep an unknown dependency type and keyword hints still
-// apply; only a cancelled run stops discovery.
-func dependabotPRsWithCommitMetadata(ctx context.Context, deps commandDeps, repository repo.Repository, prs []githubcli.PullRequest) ([]githubcli.PullRequest, error) {
-	dependabotPRs := make([]githubcli.PullRequest, 0, len(prs))
-	numbers := make([]int, 0, len(prs))
-	for _, pr := range prs {
-		if dependabot.IsAuthor(pr.Author.Login) {
-			dependabotPRs = append(dependabotPRs, pr)
-			numbers = append(numbers, pr.Number)
-		}
-	}
-	if len(numbers) == 0 || repository.IsZero() {
-		return dependabotPRs, nil
-	}
-
-	messages, err := deps.lister.FirstCommitMessages(ctx, repository, numbers)
-	if err != nil {
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("reading Dependabot commit metadata: %w", ctxErr)
-		}
-		return dependabotPRs, nil
-	}
-	for index := range dependabotPRs {
-		dependabotPRs[index].FirstCommitMessage = messages[dependabotPRs[index].Number]
-	}
-	return dependabotPRs, nil
-}
-
-// markSecurityUpdates records which PRs fix open Dependabot alerts. Alerts need extra access, so
-// when they cannot be read the PRs keep an unknown status, unless --security-only depends on it.
-func markSecurityUpdates(ctx context.Context, deps commandDeps, opts *commandOptions, repository repo.Repository, prs []dependabot.PR) error {
-	if len(prs) == 0 {
-		return nil
-	}
-	if deps.alerts == nil {
-		if opts.securityOnly {
-			return errors.New("--security-only needs the repository's Dependabot alerts, but no alert source is configured")
-		}
-		return nil
-	}
-
-	if repository.IsZero() {
-		if opts.securityOnly {
-			return errors.New("--security-only needs the repository's Dependabot alerts, but its host could not be determined; pass --repo")
-		}
-		return nil
-	}
-
-	raw, err := deps.alerts.ListOpenDependabotAlerts(ctx, repository)
-	if err != nil {
-		if opts.securityOnly {
-			return fmt.Errorf("--security-only needs read access to the repository's Dependabot alerts: %w", err)
-		}
-		return nil
-	}
-
-	alerts := make([]dependabot.Alert, 0, len(raw))
-	for _, alert := range raw {
-		alerts = append(alerts, dependabot.Alert{Ecosystem: alert.Ecosystem, Package: alert.Package, Severity: alert.Severity})
-	}
-	dependabot.MarkSecurityUpdates(prs, alerts)
-	return nil
+	return result.PRs, nil
 }
 
 // securityLabel describes a PR's security status: its alert severity, "no", or "unknown" when
@@ -212,28 +125,6 @@ func writeLimitNotice(writer io.Writer, cut int, opts *commandOptions) error {
 		return fmt.Errorf("writing limit notice: %w", err)
 	}
 	return nil
-}
-
-func listOpenPullRequestsForDiscovery(ctx context.Context, deps commandDeps, opts *commandOptions, target repo.Repository) ([]githubcli.PullRequest, error) {
-	requestLimit := min(max(opts.limit, defaultPullRequestLimit), maxDiscoveryPullRequestLimit)
-
-	previousCount := -1
-	for {
-		prs, err := deps.lister.ListOpenPullRequests(ctx, target, requestLimit)
-		if err != nil {
-			return nil, err
-		}
-
-		if len(prs) < requestLimit || len(prs) == previousCount || requestLimit == maxDiscoveryPullRequestLimit {
-			return prs, nil
-		}
-
-		previousCount = len(prs)
-		requestLimit *= 2
-		if requestLimit > maxDiscoveryPullRequestLimit {
-			requestLimit = maxDiscoveryPullRequestLimit
-		}
-	}
 }
 
 // defaultChangeKindValues mirrors the historical default of excluding major version updates

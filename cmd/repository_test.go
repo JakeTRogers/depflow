@@ -9,36 +9,32 @@ import (
 	"github.com/JakeTRogers/depflow/internal/githubtest"
 )
 
-// executeWithHostRecorders runs execute for one patch PR and returns the fakes, which record the
-// repository each GitHub call was sent to.
-func executeWithHostRecorders(t *testing.T, getenv func(string) string, args ...string) (*fakeLister, *fakeAlerts, *githubtest.GitHub) {
+// executeWithHostRecorders runs execute for one patch PR and returns the fake that served every
+// GitHub call, which records the repository each one was sent to.
+func executeWithHostRecorders(t *testing.T, getenv func(string) string, args ...string) *githubtest.GitHub {
 	t.Helper()
 
-	lister := &fakeLister{pullRequests: []githubcli.PullRequest{dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false)}}
-	alerts := &fakeAlerts{}
-	operator := fakeGitHub(lister)
-	run := runWithDeps(t, commandDeps{lister: lister, alerts: alerts, operator: operator, getenv: getenv}, "", append(args, "execute")...)
+	fake := fakeGitHub(&fakeLister{pullRequests: []githubcli.PullRequest{dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false)}})
+	run := runWithDeps(t, commandDeps{lister: fake, operator: fake, getenv: getenv}, "", append(args, "execute")...)
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
 	}
-	return lister, alerts, operator
+	return fake
 }
 
 func TestBareRepoTargetsGHHostForMergePolicyAndAlerts(t *testing.T) {
 	t.Setenv("GH_HOST", "ghes.example.com")
 
-	lister, alerts, operator := executeWithHostRecorders(t, os.Getenv, "--repo", "acme/tool")
+	fake := executeWithHostRecorders(t, os.Getenv, "--repo", "acme/tool")
 
 	const want = "ghes.example.com/acme/tool"
-	assertAllReposEqual(t, callRepos(operator, githubtest.OpCheckMergeAllowed), want)
-	assertAllReposEqual(t, alerts.repos, want)
-	assertAllReposEqual(t, []string{lister.repo}, want)
-	assertAllReposEqual(t, lister.commitRepos, want)
-	assertAllReposEqual(t, callRepos(operator, githubtest.OpReadCapabilities), want)
-	assertAllReposEqual(t, callRepos(operator, githubtest.OpView), want)
-	assertAllReposEqual(t, callRepos(operator, githubtest.OpCompare), want)
-	assertAllReposEqual(t, callRepos(operator, githubtest.OpApprove), want)
-	assertAllReposEqual(t, callRepos(operator, githubtest.OpMerge), want)
+	for _, op := range []githubtest.Op{
+		githubtest.OpListPRs, githubtest.OpFirstCommits, githubtest.OpListAlerts,
+		githubtest.OpCheckMergeAllowed, githubtest.OpReadCapabilities,
+		githubtest.OpView, githubtest.OpCompare, githubtest.OpApprove, githubtest.OpMerge,
+	} {
+		assertAllReposEqual(t, callRepos(fake, op), want)
+	}
 }
 
 func TestRepoFlagHost(t *testing.T) {
@@ -67,11 +63,10 @@ func TestRepoFlagHost(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 
-			lister, alerts, operator := executeWithHostRecorders(t, test.getenv, "--repo", test.repo)
-			assertAllReposEqual(t, callRepos(operator, githubtest.OpCheckMergeAllowed), test.want)
-			assertAllReposEqual(t, alerts.repos, test.want)
-			assertAllReposEqual(t, []string{lister.repo}, test.want)
-			assertAllReposEqual(t, callRepos(operator, githubtest.OpMerge), test.want)
+			fake := executeWithHostRecorders(t, test.getenv, "--repo", test.repo)
+			for _, op := range []githubtest.Op{githubtest.OpListPRs, githubtest.OpListAlerts, githubtest.OpCheckMergeAllowed, githubtest.OpMerge} {
+				assertAllReposEqual(t, callRepos(fake, op), test.want)
+			}
 		})
 	}
 }

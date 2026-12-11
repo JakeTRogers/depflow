@@ -10,11 +10,10 @@ import (
 )
 
 const (
-	noOpenDependabotPRsMessage   = "No open Dependabot pull requests found."
-	noEligiblePRsMessage         = "Nothing to do after applying filters."
-	excludedPRsHeading           = "Excluded by filters"
-	rerunWithRepoFlagHint        = "rerun with --repo OWNER/REPO"
-	maxDiscoveryPullRequestLimit = 1000
+	noOpenDependabotPRsMessage = "No open Dependabot pull requests found."
+	noEligiblePRsMessage       = "Nothing to do after applying filters."
+	excludedPRsHeading         = "Excluded by filters"
+	rerunWithRepoFlagHint      = "rerun with --repo OWNER/REPO"
 )
 
 func writeExcludedPRs(writer io.Writer, heading string, excluded []dependabot.ExcludedPR) error {

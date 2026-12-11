@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/JakeTRogers/depflow/internal/discovery"
 	"github.com/JakeTRogers/depflow/internal/githubcli"
 	"github.com/JakeTRogers/depflow/internal/repo"
 	"github.com/spf13/cobra"
@@ -22,19 +23,16 @@ type fakeLister struct {
 	limit        int
 	limits       []int
 	respectLimit bool
-	// commitMessages answers FirstCommitMessages; commitCalls records the numbers each call asked for.
+	// commitMessages answers FirstCommitMessages.
 	commitMessages map[int]string
-	commitErr      error
-	commitCalls    [][]int
-	commitRepos    []string
 }
 
-func (f *fakeLister) FirstCommitMessages(_ context.Context, repository repo.Repository, numbers []int) (map[int]string, error) {
-	f.commitCalls = append(f.commitCalls, append([]int(nil), numbers...))
-	f.commitRepos = append(f.commitRepos, repository.String())
-	if f.commitErr != nil {
-		return nil, f.commitErr
-	}
+// ListOpenDependabotAlerts reports no open alerts. Tests of security updates use githubtest.
+func (f *fakeLister) ListOpenDependabotAlerts(context.Context, repo.Repository) ([]githubcli.DependabotAlert, error) {
+	return nil, nil
+}
+
+func (f *fakeLister) FirstCommitMessages(_ context.Context, _ repo.Repository, numbers []int) (map[int]string, error) {
 	messages := make(map[int]string, len(numbers))
 	for _, number := range numbers {
 		if message, ok := f.commitMessages[number]; ok {
@@ -60,7 +58,7 @@ func (f *fakeLister) ListOpenPullRequests(_ context.Context, repository repo.Rep
 	return pullRequests, nil
 }
 
-func executeTestCommand(t *testing.T, lister prLister, args ...string) (string, error) {
+func executeTestCommand(t *testing.T, lister discovery.Source, args ...string) (string, error) {
 	t.Helper()
 
 	cmd := newRootCommand(commandDeps{lister: lister})

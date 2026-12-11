@@ -48,7 +48,7 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return err
 			}
 
-			prs, err := discoverDependabotPRs(cmd.Context(), deps, opts, target)
+			prs, err := discover(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}

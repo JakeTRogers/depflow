@@ -313,3 +313,56 @@ func TestClosedPRIsNoLongerOpen(t *testing.T) {
 		t.Fatal("MergePullRequest() error = nil, want an error for a closed PR")
 	}
 }
+
+func TestDiscoveryReadsOpenPRsTheirFirstCommitsAndAlerts(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	fake := New()
+	fake.AddPR(PR{Number: 1, Title: "Bump foo", Body: "Bumps foo.", URL: "https://github.com/owner/repo/pull/1", Labels: []string{"dependencies"}, Draft: true, FirstCommitMessage: "bump foo"})
+	fake.AddPR(PR{Number: 2, Author: "octocat", HeadRefName: "feature"})
+	fake.AddPR(PR{Number: 3})
+	fake.AddPR(PR{Number: 4, State: "MERGED"})
+	alert := githubcli.DependabotAlert{Ecosystem: "npm", Package: "foo", Severity: "high"}
+	fake.AddAlert(alert)
+
+	want := []githubcli.PullRequest{
+		{Number: 3, Author: githubcli.PullRequestAuthor{Login: "app/dependabot"}, HeadRefName: "dependabot/pr-3", BaseRefName: "main"},
+		{Number: 2, Author: githubcli.PullRequestAuthor{Login: "octocat"}, HeadRefName: "feature", BaseRefName: "main"},
+		{
+			Number: 1, Title: "Bump foo", Body: "Bumps foo.", URL: "https://github.com/owner/repo/pull/1", IsDraft: true,
+			Author: githubcli.PullRequestAuthor{Login: "app/dependabot"}, Labels: []githubcli.PullRequestLabel{{Name: "dependencies"}},
+			HeadRefName: "dependabot/pr-1", BaseRefName: "main",
+		},
+	}
+	if got, err := fake.ListOpenPullRequests(ctx, repository, 10); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("ListOpenPullRequests() = %+v, %v; want the open PRs newest first: %+v", got, err, want)
+	}
+	if got, err := fake.ListOpenPullRequests(ctx, repository, 2); err != nil || !reflect.DeepEqual(got, want[:2]) {
+		t.Fatalf("ListOpenPullRequests(limit 2) = %+v, %v; want %+v", got, err, want[:2])
+	}
+
+	messages, err := fake.FirstCommitMessages(ctx, repository, []int{1, 3, 9})
+	if want := map[int]string{1: "bump foo"}; err != nil || !reflect.DeepEqual(messages, want) {
+		t.Fatalf("FirstCommitMessages() = %v, %v; want %v", messages, err, want)
+	}
+	if got, err := fake.ListOpenDependabotAlerts(ctx, repository); err != nil || !reflect.DeepEqual(got, []githubcli.DependabotAlert{alert}) {
+		t.Fatalf("ListOpenDependabotAlerts() = %+v, %v; want %+v", got, err, alert)
+	}
+
+	wantCalls := []Call{
+		{Op: OpListPRs, Repo: repository, Limit: 10},
+		{Op: OpListPRs, Repo: repository, Limit: 2},
+		{Op: OpFirstCommits, Repo: repository, Numbers: []int{1, 3, 9}},
+		{Op: OpListAlerts, Repo: repository},
+	}
+	if got := fake.Calls(OpListPRs, OpFirstCommits, OpListAlerts); !reflect.DeepEqual(got, wantCalls) {
+		t.Fatalf("Calls() = %+v, want %+v", got, wantCalls)
+	}
+
+	readErr := errors.New("HTTP 403")
+	fake.Fail(OpListAlerts, 0, readErr)
+	if _, err := fake.ListOpenDependabotAlerts(ctx, repository); !errors.Is(err, readErr) {
+		t.Fatalf("ListOpenDependabotAlerts() error = %v, want %v", err, readErr)
+	}
+}

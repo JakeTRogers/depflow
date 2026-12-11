@@ -12,8 +12,9 @@ Go CLI that discovers open Dependabot pull requests, plans a deterministic proce
 
 ## Architecture
 
-- `main.go` → `cmd/` — Cobra wiring: `root.go` (global flags, dependency injection via `commandDeps`, signal-aware `ExecuteContext`), `scan.go`, `plan.go`, `execute.go`, `version.go`, plus `discovery.go` (PR discovery shared by all three commands) and `output.go` (rendering).
-- `internal/dependabot/` — normalizes PRs and classifies them (ecosystem, change kind, grouping, dependency type, dev-tooling); the dependency type comes from the `updated-dependencies` YAML block in the PR's first commit message, which `cmd/discovery.go` fetches through one batched GraphQL query per 100 PRs; shared `--change-kind`/ecosystem/dependency/label filters live in `filter.go`. Grouped PRs count as `major` when the update list in the PR body (not its release notes) contains a major bump.
+- `main.go` → `cmd/` — Cobra wiring: `root.go` (global flags, dependency injection via `commandDeps`, signal-aware `ExecuteContext`), `scan.go`, `plan.go`, `execute.go`, `version.go`, plus `discovery.go` (calls `discovery.Discover` for all three commands and applies their policies: the `--repo` rerun hint, `--security-only` failing without alerts) and `output.go` (rendering).
+- `internal/discovery/` — `Discover` lists open PRs through its `Source` port, keeps Dependabot's, reads their first commit messages (one batched GraphQL query per 100 PRs) and the open Dependabot alerts, and returns them fully classified in PR-number order. A failed list or cancellation is fatal; a failed first-commit or alert read leaves the dependency type or security status unknown, and `Result.AlertsErr` says why. It maps `githubcli` types to `dependabot.RawPR` at the edge.
+- `internal/dependabot/` — normalizes `RawPR`s and classifies them (ecosystem, change kind, grouping, dependency type, dev-tooling, security status), with no dependency on `internal/githubcli`; the dependency type comes from the `updated-dependencies` YAML block in the PR's first commit message; shared `--change-kind`/ecosystem/dependency/label filters live in `filter.go`. Grouped PRs count as `major` when the update list in the PR body (not its release notes) contains a major bump.
 - `internal/planner/` — deterministic bucket ordering: ci → developer-tooling → patch → minor → grouped → unknown → major, with defined tie-breaking.
 - `internal/planfile/` — renders/parses `git rebase -i`-style plan files (`pick`/`skip` lines) for `plan -o`, `execute --edit`, `execute --plan`; `Resolve` matches picks against freshly discovered Dependabot PRs so a file can never merge anything else, and blocks picks that drifted to major; `cmd/planfile.go` renders its notices.
 - `internal/executor/` — sequential stop-on-first-failure processing loop; polling helpers in `wait.go`; sentinel errors in `errors.go`.
@@ -21,13 +22,13 @@ Go CLI that discovers open Dependabot pull requests, plans a deterministic proce
 - `internal/repo/` — `Repository` value type (host, owner, name) and the only `[HOST/]OWNER/REPO` parser; the caller supplies the default host for a bare form (`cmd/repository.go`: `GH_HOST`, else github.com). Each command resolves its `Repository` once and passes it to every `gh` call, which gets an explicit `--repo`/`--hostname`.
 - `internal/progress/` — mpb live progress tracker plus verbosity-filtered slog logger that writes above the bar.
 - `internal/terminal/` — strips terminal control bytes from GitHub-sourced strings.
-- Interfaces are defined at the consumer: `executor.Operator` and `executor.Progress` live in `internal/executor` and are satisfied by the package-private types returned by `githubcli.NewClient()` and `progress.NewTracker()`.
+- Interfaces are defined at the consumer: `discovery.Source` lives in `internal/discovery`, and `executor.Operator` and `executor.Progress` in `internal/executor`; they are satisfied by the package-private types returned by `githubcli.NewClient()` and `progress.NewTracker()`.
 
 ## Conventions
 
 - Go style: `.github/instructions/go.instructions.md` (applies to `*.go`, `go.mod`, `go.sum`).
 - Errors wrapped with `fmt.Errorf("context: %w", err)`; logging via stdlib `log/slog` through `progress.NewLogger()`.
-- Tests: table-driven with `t.Parallel()`; `stubExecutor` records `gh` args and returns canned JSON (`internal/githubcli`); the in-memory `githubtest.GitHub` (`internal/githubtest`) stands in for GitHub in executor and `cmd` tests: describe its state, timed changes included, and assert on the calls it records; package-level `sleepFunc` is swapped in tests to avoid real delays; `cmd` tests run Cobra's `Execute()` with captured stdout.
+- Tests: table-driven with `t.Parallel()`; `stubExecutor` records `gh` args and returns canned JSON (`internal/githubcli`); the in-memory `githubtest.GitHub` (`internal/githubtest`) stands in for GitHub in discovery, executor and `cmd` tests: describe its state, timed changes included, and assert on the calls it records; package-level `sleepFunc` is swapped in tests to avoid real delays; `cmd` tests run Cobra's `Execute()` with captured stdout.
 - Commits: Conventional Commits enforced by commitizen (`.cz.yaml`) via the pre-commit `commit-msg` hook. Version and CHANGELOG are managed by `cz bump` (GPG-signed annotated tags, `v$version` format).
 
 ## Gotchas

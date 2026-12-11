@@ -19,9 +19,6 @@ type PullRequest struct {
 	Labels      []PullRequestLabel `json:"labels"`
 	HeadRefName string             `json:"headRefName"`
 	BaseRefName string             `json:"baseRefName"`
-	// FirstCommitMessage is the message of the PR's first commit, where Dependabot records the
-	// updated dependencies. gh pr list does not return it; see FirstCommitMessages.
-	FirstCommitMessage string `json:"-"`
 }
 
 // PullRequestAuthor describes the PR author returned by `gh pr list`.
