@@ -5,7 +5,8 @@
 <p align="center">
   <a href="https://github.com/JakeTRogers/depflow/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/JakeTRogers/depflow"></a>
   <a href="https://github.com/JakeTRogers/depflow/actions/workflows/test.yml"><img alt="Tests" src="https://github.com/JakeTRogers/depflow/actions/workflows/test.yml/badge.svg?branch=main"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-orange"></a>
+  <img alt="Linux, macOS, Windows" src="https://img.shields.io/badge/Linux%20%7C%20macOS%20%7C%20Windows-555">
 </p>
 
 <p align="center"><img alt="Terminal recording. depflow plan lists five Dependabot PRs in merge order. depflow execute --edit opens that list in an editor, where one PR is moved to the top and another is skipped. depflow then merges the other four, one at a time." src="docs/demo/demo.svg" width="100%"></p>
