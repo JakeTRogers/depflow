@@ -16,7 +16,7 @@ scripts/test-coverage.sh # Run the tests with the race detector and check the co
 The project uses [pre-commit](https://pre-commit.com). Run `pre-commit install` once, and every commit is checked:
 
 - The **tests** pass with the race detector on.
-- **Coverage** is at least 80% across all packages.
+- **Coverage** across all packages meets the minimum set in `scripts/test-coverage.sh`.
 - **golangci-lint** has no complaints, and the code is formatted with `gofmt`.
 - **go.mod** and **go.sum** are tidy (`go mod tidy` changes nothing).
 - The **commit message** follows [Conventional Commits](https://www.conventionalcommits.org) (checked by Commitizen).
