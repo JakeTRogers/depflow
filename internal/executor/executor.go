@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"strings"
 	"time"
@@ -93,7 +92,7 @@ func Run(ctx context.Context, op Operator, plan planner.Plan, repository repo.Re
 		progress = nopProgress{}
 	}
 	if log == nil {
-		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+		log = slog.New(slog.DiscardHandler)
 	}
 
 	r := runner{op: op, repository: repository, cfg: cfg, log: log, progress: progress}

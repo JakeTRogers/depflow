@@ -59,7 +59,8 @@ func TestReadMergeCapabilities(t *testing.T) {
 		{`{"url":"https://git.example.com/acme/tool","mergeCommitAllowed":false,"squashMergeAllowed":false,"rebaseMergeAllowed":true}`, []merge.Method{merge.MustParseMethod("rebase")}, false},
 		{`{"url":"https://github.com/acme/tool","mergeCommitAllowed":false,"squashMergeAllowed":false,"rebaseMergeAllowed":false}`, nil, false},
 		{`{"url":"https://github.com/acme/tool","squashMergeAllowed":true}`, nil, true},
-		{`{}`, nil, true}, {`broken`, nil, true},
+		{`{}`, nil, true},
+		{`broken`, nil, true},
 	} {
 		exec := &stubExecutor{output: []byte(test.data)}
 		caps, err := newClient(exec).ReadMergeCapabilities(context.Background(), acmeTool)

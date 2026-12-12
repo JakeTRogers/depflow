@@ -72,8 +72,10 @@ type executor interface {
 	Run(ctx context.Context, args ...string) ([]byte, error)
 }
 
-var execCommandContext = exec.CommandContext
-var execLookPath = exec.LookPath
+var (
+	execCommandContext = exec.CommandContext
+	execLookPath       = exec.LookPath
+)
 
 type ghExecutor struct {
 	path string
