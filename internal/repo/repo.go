@@ -11,7 +11,9 @@ import (
 // DefaultHost is the host of a bare OWNER/REPO when GH_HOST is unset.
 const DefaultHost = "github.com"
 
-var pattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*/[a-zA-Z0-9][a-zA-Z0-9-]*/[a-zA-Z0-9_.-]+$`)
+// pattern matches HOST/OWNER/REPO. An owner may contain underscores because GitHub Enterprise Cloud
+// adds _SHORTCODE to the username of every managed user, such as mona-cat_octo.
+var pattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9.-]*/[a-zA-Z0-9][a-zA-Z0-9_-]*/[a-zA-Z0-9_.-]+$`)
 
 // Repository is a GitHub repository. GitHub compares hosts, owners and names case-insensitively,
 // so a Repository holds them in lowercase and two values name the same repository exactly when
