@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/planfile"
-	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/planfile"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
 )
 
 // Criteria is what to select from the open Dependabot PRs.

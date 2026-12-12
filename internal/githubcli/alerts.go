@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 // DependabotAlert is an open Dependabot security alert.

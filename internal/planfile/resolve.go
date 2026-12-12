@@ -3,9 +3,9 @@ package planfile
 import (
 	"fmt"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/planner"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 // Resolution is a plan file resolved against the open Dependabot PRs of its repository.

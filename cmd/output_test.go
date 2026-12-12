@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/executor"
-	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/githubtest"
-	"github.com/JakeTRogers/depflow/internal/planfile"
-	"github.com/JakeTRogers/depflow/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/executor"
+	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/githubtest"
+	"github.com/JakeTRogers/depflow/v3/internal/planfile"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
 )
 
 func TestSanitizeStripsTerminalControlBytes(t *testing.T) {

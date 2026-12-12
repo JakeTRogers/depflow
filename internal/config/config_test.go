@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 var tool = repo.MustParse("git.example.com/acme/tool", "")
@@ -59,30 +59,30 @@ func TestPreferencesRoundTrip(t *testing.T) {
 	}
 }
 
-func TestREADMEConfiguration(t *testing.T) {
+func TestDocumentedConfiguration(t *testing.T) {
 	t.Parallel()
-	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	page, err := os.ReadFile(filepath.Join("..", "..", "docs", "configuration.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(readme), "### config\n")
+	_, section, ok := strings.Cut(string(page), "## The configuration file\n")
 	if !ok {
-		t.Fatal("README configuration section not found")
+		t.Fatal("documented configuration section not found")
 	}
 	_, block, ok := strings.Cut(section, "\n```yaml\n")
 	if !ok {
-		t.Fatal("README configuration YAML block not found")
+		t.Fatal("documented configuration YAML block not found")
 	}
 	example, _, ok := strings.Cut(block, "\n```")
 	if !ok {
-		t.Fatal("README configuration YAML block is not closed")
+		t.Fatal("documented configuration YAML block is not closed")
 	}
 	document, err := Parse([]byte(example))
 	if err != nil {
-		t.Fatalf("README configuration is invalid: %v", err)
+		t.Fatalf("documented configuration is invalid: %v", err)
 	}
 	if document.MergeMethod == nil || len(document.Repositories) == 0 {
-		t.Fatal("README configuration must demonstrate global and repository preferences")
+		t.Fatal("documented configuration must demonstrate global and repository preferences")
 	}
 }
 

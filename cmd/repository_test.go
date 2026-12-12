@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/githubtest"
+	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/githubtest"
 )
 
 // executeWithHostRecorders runs execute for one patch PR and returns the fake that served every

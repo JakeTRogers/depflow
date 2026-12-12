@@ -2,6 +2,7 @@
 package githubcli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,8 +13,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/JakeTRogers/depflow/internal/merge"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/merge"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 const maxCommandErrorOutput = 512
@@ -97,10 +98,15 @@ func newGHExecutor() (ghExecutor, error) {
 	return ghExecutor{path: path}, nil
 }
 
+// Run returns only what gh wrote to stdout. gh can also write to stderr when it succeeds, such as
+// hints or GH_DEBUG logs, which would corrupt the JSON callers decode. A failure is reported by
+// stderr, or by stdout when stderr is empty.
 func (g ghExecutor) Run(ctx context.Context, args ...string) ([]byte, error) {
 	cmd := execCommandContext(ctx, g.path, args...)
 	cmd.Env = append(os.Environ(), "GH_PAGER=")
-	output, err := cmd.CombinedOutput()
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.Output()
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			// A gh the context killed reports only how it exited ("signal: killed"), so name
@@ -111,10 +117,14 @@ func (g ghExecutor) Run(ctx context.Context, args ...string) ([]byte, error) {
 			return nil, fmt.Errorf("gh CLI not found on PATH: %w", err)
 		}
 
-		return nil, &commandError{err: err, output: truncateOutput(strings.TrimSpace(string(output)), maxCommandErrorOutput)}
+		message := strings.TrimSpace(stderr.String())
+		if message == "" {
+			message = strings.TrimSpace(string(stdout))
+		}
+		return nil, &commandError{err: err, output: truncateOutput(message, maxCommandErrorOutput)}
 	}
 
-	return output, nil
+	return stdout, nil
 }
 
 type client struct {

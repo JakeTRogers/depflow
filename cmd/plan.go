@@ -9,9 +9,9 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/JakeTRogers/depflow/internal/planner"
-	"github.com/JakeTRogers/depflow/internal/repo"
-	"github.com/JakeTRogers/depflow/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/selection"
 	"github.com/spf13/cobra"
 )
 

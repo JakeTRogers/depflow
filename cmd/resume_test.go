@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/depflow/internal/executor"
-	"github.com/JakeTRogers/depflow/internal/githubtest"
-	"github.com/JakeTRogers/depflow/internal/planfile"
+	"github.com/JakeTRogers/depflow/v3/internal/executor"
+	"github.com/JakeTRogers/depflow/v3/internal/githubtest"
+	"github.com/JakeTRogers/depflow/v3/internal/planfile"
 	"github.com/spf13/cobra"
 )
 

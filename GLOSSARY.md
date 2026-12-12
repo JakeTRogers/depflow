@@ -16,6 +16,10 @@ _Avoid_: repo, project
 An open pull request authored by Dependabot. It is the only kind of pull request depflow will ever process.
 _Avoid_: update PR, bot PR
 
+**Backlog**:
+Every open **Dependabot PR** in a **Repository**, before any filter applies. A **plan** is the part of it that one run will process.
+_Avoid_: queue, pile
+
 **Ecosystem**:
 The Dependabot package ecosystem a PR updates, such as `go-modules`, `npm-and-yarn`, or `github-actions`.
 _Avoid_: package manager, language

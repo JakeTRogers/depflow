@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
 )
 
 func TestBuildOrdersByBucket(t *testing.T) {

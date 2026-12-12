@@ -9,9 +9,9 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/JakeTRogers/depflow/internal/dependabot"
-	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 // Source reads the GitHub data that discovery classifies. The gh client in internal/githubcli

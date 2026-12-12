@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
 
 // defaultHost is the host of a bare OWNER/REPO: GH_HOST when set, else github.com.

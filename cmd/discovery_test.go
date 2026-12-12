@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/JakeTRogers/depflow/internal/githubcli"
-	"github.com/JakeTRogers/depflow/internal/githubtest"
+	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/githubtest"
 )
 
 // developmentCommitMessage is the first commit of a real Dependabot PR (JakeTRogers/testDependabot#48),

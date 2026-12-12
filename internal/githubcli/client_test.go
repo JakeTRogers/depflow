@@ -62,21 +62,35 @@ func TestNewClientReturnsErrorWhenGHIsMissing(t *testing.T) {
 	}
 }
 
-func TestGHExecutorRunSuccess(t *testing.T) {
+func TestGHExecutorRunReturnsOnlyStdout(t *testing.T) {
 	original := execCommandContext
-	execCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
-		return exec.CommandContext(ctx, "sh", "-c", "printf '[1]'")
-	}
-	defer func() {
+	t.Cleanup(func() {
 		execCommandContext = original
-	}()
+	})
 
-	output, err := ghExecutor{path: "/usr/bin/gh"}.Run(context.Background(), "pr", "list")
-	if err != nil {
-		t.Fatalf("Run() error = %v", err)
+	tests := []struct {
+		name   string
+		script string
+	}{
+		{name: "quiet stderr", script: "printf '[1]'"},
+		{name: "logs on stderr", script: "echo '* Request to https://api.github.com' 1>&2; printf '[1]'; echo 'hint: subscribe to events' 1>&2"},
 	}
-	if string(output) != "[1]" {
-		t.Fatalf("output = %q, want [1]", string(output))
+
+	// The subtests run in sequence, not in parallel: they share the swapped execCommandContext.
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			execCommandContext = func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
+				return exec.CommandContext(ctx, "sh", "-c", test.script)
+			}
+
+			output, err := ghExecutor{path: "/usr/bin/gh"}.Run(t.Context(), "pr", "list")
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+			if string(output) != "[1]" {
+				t.Fatalf("output = %q, want [1]", string(output))
+			}
+		})
 	}
 }
 
@@ -231,6 +245,8 @@ func TestGHExecutorRunReportsGHMessageAndAuthFailures(t *testing.T) {
 	}{
 		{name: "auth required", script: "echo 'To get started with GitHub CLI, please run:  gh auth login' 1>&2; exit 4", wantText: "To get started with GitHub CLI, please run:  gh auth login", wantAuth: true},
 		{name: "other failure", script: "echo 'GraphQL: Could not resolve to a Repository' 1>&2; exit 1", wantText: "GraphQL: Could not resolve to a Repository"},
+		{name: "failure on both streams", script: "echo '{\"message\":\"Not Found\"}'; echo 'gh: Not Found (HTTP 404)' 1>&2; exit 1", wantText: "gh: Not Found (HTTP 404)"},
+		{name: "failure on stdout only", script: "echo 'no pull requests found'; exit 1", wantText: "no pull requests found"},
 		{name: "silent failure", script: "exit 1", wantText: "exit status 1"},
 	}
 
