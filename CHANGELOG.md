@@ -1,3 +1,14 @@
+## v3.2.0 (2026-12-12)
+
+### Feat
+
+- publish arm64 builds
+
+### Fix
+
+- let go install fetch current releases
+- keep gh's stderr out of the JSON depflow decodes
+
 ## v3.1.1 (2026-12-11)
 
 ### Fix
