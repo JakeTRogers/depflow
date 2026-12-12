@@ -31,6 +31,8 @@ gh release download -R github.com/JakeTRogers/depflow -p "depflow_$(uname)_$(una
 
 On Windows, or to run it as `depflow` from anywhere, see [Setup](docs/setup.md#install-depflow).
 
+On GitHub Enterprise, Cloud(GHEC) or Server, depflow uses your `gh` login there too. If your company has its own GitHub address, put it first: `--repo acme.ghe.com/OWNER/REPO`. [More about GitHub Enterprise](docs/setup.md#github-enterprise).
+
 ## Make the plan yours
 
 `depflow execute --edit` opens the plan in your editor. Reorder the lines, change `pick` to `skip`, save, and it merges what you kept.

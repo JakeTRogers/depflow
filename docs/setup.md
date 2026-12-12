@@ -55,13 +55,21 @@ depflow plan --repo owner/repo
 
 If `gh` can't infer one, depflow stops and suggests `--repo`. `execute` always settles on the repository before it changes anything.
 
-### GitHub Enterprise Server
+### GitHub Enterprise
+
+depflow uses the login `gh` has for the repository's host, so it needs no token of its own:
+
+| Where your repositories are | Log in with | Host to name |
+| --- | --- | --- |
+| GitHub Enterprise Cloud on github.com | `gh auth login` | None |
+| GitHub Enterprise Cloud with data residency | `gh auth login --hostname acme.ghe.com` | `acme.ghe.com` |
+| GitHub Enterprise Server | `gh auth login --hostname git.example.com` | `git.example.com` |
 
 Include the host in `--repo`, or set `GH_HOST`:
 
 ```bash
-depflow plan --repo git.example.com/owner/repo
-GH_HOST=git.example.com depflow plan --repo owner/repo
+depflow plan --repo acme.ghe.com/owner/repo
+GH_HOST=acme.ghe.com depflow plan --repo owner/repo
 ```
 
 Without a host, `owner/repo` is on `GH_HOST` when that is set, and on `github.com` when it isn't. That holds for every command and every request, so a run never mixes hosts. depflow doesn't fall back to `gh`'s own default host, even when it is the only one you're logged in to.
