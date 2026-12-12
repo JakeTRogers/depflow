@@ -1,3 +1,14 @@
+## v3.2.1 (2026-12-12)
+
+### Fix
+
+- accept repository owners with an underscore
+
+### Refactor
+
+- use current Go idioms
+- **agents**: drop the generic Go style file
+
 ## v3.2.0 (2026-12-12)
 
 ### Feature
