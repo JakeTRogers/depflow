@@ -17,6 +17,13 @@ repos:
       - id: golangci-lint-full
   - repo: local
     hooks:
+      - id: go-mod-tidy
+        name: go mod tidy
+        entry: go mod tidy -diff
+        language: system
+        pass_filenames: false
+        files: (\.go|^go\.(mod|sum))$
+        stages: [pre-commit]
       - id: go-test-coverage
         name: go test with race detector and coverage minimum
         entry: scripts/test-coverage.sh

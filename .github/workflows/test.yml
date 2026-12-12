@@ -31,5 +31,8 @@ jobs:
           check-latest: true
           cache: true
 
+      - name: Check that go.mod and go.sum are tidy
+        run: go mod tidy -diff
+
       - name: Run tests and check coverage
         run: scripts/test-coverage.sh

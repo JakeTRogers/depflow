@@ -8,7 +8,7 @@ Go CLI that discovers open Dependabot pull requests, plans a deterministic proce
 - Test: `go test ./... -v` (single test: `go test ./cmd -run TestName -v`; race: `go test ./... -race`)
 - Coverage: `scripts/test-coverage.sh` — runs the tests with `-race`; total must stay ≥ 80% (pre-commit and CI gate). Per function afterwards: `go tool cover -func=coverage.out`
 - Static analysis: `go vet ./...`
-- Full validation: `pre-commit run --all-files` (golangci-lint, `go test -race`, coverage gate, file hygiene)
+- Full validation: `pre-commit run --all-files` (golangci-lint with `gofmt`, `go mod tidy -diff`, `go test -race`, coverage gate, file hygiene)
 
 ## Architecture
 

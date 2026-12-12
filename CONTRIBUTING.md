@@ -17,7 +17,8 @@ The project uses [pre-commit](https://pre-commit.com). Run `pre-commit install` 
 
 - The **tests** pass with the race detector on.
 - **Coverage** is at least 80% across all packages.
-- **golangci-lint** has no complaints.
+- **golangci-lint** has no complaints, and the code is formatted with `gofmt`.
+- **go.mod** and **go.sum** are tidy (`go mod tidy` changes nothing).
 - The **commit message** follows [Conventional Commits](https://www.conventionalcommits.org) (checked by Commitizen).
 - Files are tidy: valid JSON and YAML, no trailing whitespace, nothing too large.
 
