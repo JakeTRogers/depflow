@@ -21,4 +21,7 @@
 go.work
 
 # Application binary
-depflow
+/depflow
+
+# GoReleaser output
+dist/
