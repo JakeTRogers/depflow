@@ -43,9 +43,6 @@
     "containerEnv": {
         "HOME": "/home/vscode"
     },
-    "remoteEnv": {
-        "PATH": "/usr/local/bin:/usr/local/go/bin:/go/bin:/usr/bin:/bin:${containerEnv:PATH}"
-    },
     "remoteUser": "vscode",
     "runArgs": [
         "--userns=keep-id"
