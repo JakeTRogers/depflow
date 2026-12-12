@@ -29,7 +29,6 @@ Go CLI that discovers open Dependabot pull requests, plans a deterministic proce
 
 ## Conventions
 
-- Go style: `.github/instructions/go.instructions.md` (applies to `*.go`, `go.mod`, `go.sum`).
 - Errors wrapped with `fmt.Errorf("context: %w", err)`; logging via stdlib `log/slog` through `progress.NewLogger()`.
 - Tests: table-driven with `t.Parallel()`; `stubExecutor` records `gh` args and returns canned JSON (`internal/githubcli`); the in-memory `githubtest.GitHub` (`internal/githubtest`) stands in for GitHub in discovery, executor and `cmd` tests: describe its state, timed changes included, and assert on the calls it records; executor tests run inside `synctest.Test` bubbles, where polls, grace periods, timeouts and the post-merge delay run on virtual time, so they assert exact durations; `cmd` tests run Cobra's `Execute()` with captured stdout.
 - Docs: `README.md` is a landing page for people who have never heard of depflow, so keep it short. Document flags and behavior in the `docs/` page for the task (`setup`, `filtering`, `planning`, `executing`, `configuration`), in the words of `GLOSSARY.md`. When `plan` or `execute` output changes, remake the README's recording with `uv run docs/demo/record.py` (about six minutes, no GitHub access).
