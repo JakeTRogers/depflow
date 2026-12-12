@@ -7,8 +7,8 @@ You need Go 1.27 or later. The devcontainer has that and every other tool mentio
 ```bash
 go build -o depflow .    # Build the binary
 go test ./... -v         # Run the tests
-go test ./... -cover     # Show the test coverage
 go vet ./...             # Look for suspicious code
+scripts/test-coverage.sh # Run the tests with the race detector and check the coverage
 ```
 
 ## Before you commit

@@ -6,7 +6,7 @@ Go CLI that discovers open Dependabot pull requests, plans a deterministic proce
 
 - Build: `go build -o depflow .`
 - Test: `go test ./... -v` (single test: `go test ./cmd -run TestName -v`; race: `go test ./... -race`)
-- Coverage: `go test ./... -coverprofile=coverage.out && go tool cover -func=coverage.out` — total must stay ≥ 80% (pre-commit gate)
+- Coverage: `scripts/test-coverage.sh` — runs the tests with `-race`; total must stay ≥ 80% (pre-commit and CI gate). Per function afterwards: `go tool cover -func=coverage.out`
 - Static analysis: `go vet ./...`
 - Full validation: `pre-commit run --all-files` (golangci-lint, `go test -race`, coverage gate, file hygiene)
 
@@ -38,7 +38,7 @@ Go CLI that discovers open Dependabot pull requests, plans a deterministic proce
 ## Gotchas
 
 - The `verBumpChkr` workflow applies Commitizen's bump rules to unreleased commits and checks version-file consistency when a bump is required; PR titles starting with `ci(actions):` are exempt.
-- Pre-commit rejects commits when total test coverage drops below 80%.
+- Pre-commit and CI fail when total test coverage drops below 80%.
 - A major release also changes the module path: raise its `/vN` suffix in `go.mod`, every import and `docs/setup.md` (the `go install` command and the note below it), in a commit that lands before `cz bump`. `cz bump` doesn't do it, Go ignores a tag whose major differs from the path's, and `TestVersionMatchesModulePath` fails once the version is ahead.
 - Releases: pushing a `v*` tag runs GoReleaser; `README.md`, `LICENSE` and `docs/*.md` ship inside the release archives, so keep them end-user-facing. The README's install command builds the archive name from `uname`, so it must match the name template in `.goreleaser.yaml`.
 - Before running live `gh` commands in a shell, run `gh config set pager cat` to avoid interactive pager hangs (depflow's own wrapper already sets `GH_PAGER=""`).
