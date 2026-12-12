@@ -1,6 +1,6 @@
 ## v3.2.0 (2026-12-12)
 
-### Feat
+### Feature
 
 - publish arm64 builds
 
@@ -17,7 +17,7 @@
 
 ## v3.1.0 (2026-12-11)
 
-### Feat
+### Feature
 
 - **cmd**: show release impact in scan and plan output
 - **planner**: order non-releasing PRs before releasing ones
@@ -47,7 +47,7 @@
 otherwise github.com, instead of gh's own default host. On GitHub
 Enterprise Server, set GH_HOST or pass --repo HOST/OWNER/REPO.
 
-### Feat
+### Feature
 
 - **filter**: add --dependency-type allow-list filter
 
@@ -65,7 +65,7 @@ Enterprise Server, set GH_HOST or pass --repo HOST/OWNER/REPO.
 
 ## v2.4.0 (2026-12-09)
 
-### Feat
+### Feature
 
 - classify developer tooling by Dependabot dependency type
 
@@ -100,7 +100,7 @@ Enterprise Server, set GH_HOST or pass --repo HOST/OWNER/REPO.
 
 ## v2.3.0 (2026-10-04)
 
-### Feat
+### Feature
 
 - **execute**: add --skip-failed to continue past PR-specific failures
 - mark PRs that fix open Dependabot security alerts
@@ -130,13 +130,13 @@ Enterprise Server, set GH_HOST or pass --repo HOST/OWNER/REPO.
 
 ## v2.2.0 (2026-09-29)
 
-### Feat
+### Feature
 
 - add configurable merge methods and repository preferences
 
 ## v2.1.0 (2026-09-26)
 
-### Feat
+### Feature
 
 - **execute**: add editable plan files (--edit, --plan, plan -o)
 
@@ -158,7 +158,7 @@ Enterprise Server, set GH_HOST or pass --repo HOST/OWNER/REPO.
 
 - `-M`/`--include-major` is removed.
 
-### Feat
+### Feature
 
 - replace -M with --change-kind and add classification filters
 - **execute**: surface per-check and timing detail during waits
@@ -175,19 +175,19 @@ Enterprise Server, set GH_HOST or pass --repo HOST/OWNER/REPO.
 
 ## v1.2.0 (2026-04-11)
 
-### Feat
+### Feature
 
 - **execute**: add --admin flag to bypass branch protection rules
 
 ## v1.1.0 (2026-03-30)
 
-### Feat
+### Feature
 
 - add --include-major flag that is disabled by default to plan and execute sub commands
 - **execute**: add PR approval step and ApprovePullRequest to Operator interface
 
 ## v1.0.0 (2026-03-29)
 
-### Feat
+### Feature
 
 - initial release of depflow CLI to automate dependabot pull request workflows
