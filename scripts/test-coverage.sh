@@ -3,7 +3,7 @@
 # Pre-commit and CI both call it.
 set -euo pipefail
 
-min_coverage=80
+min_coverage=87
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
