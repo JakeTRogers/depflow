@@ -26,7 +26,7 @@ To check everything without committing, run `pre-commit run --all-files`.
 
 ## Find your way around
 
-- [AGENTS.md](AGENTS.md) explains the architecture, the conventions and the pitfalls. It is written for coding agents, but works just as well for people.
+- [AGENTS.md](AGENTS.md) explains the architecture and the conventions. It is written for coding agents, but works just as well for people.
 - [GLOSSARY.md](GLOSSARY.md) defines the words that the code and the documentation use.
 
 ## Documentation
