@@ -7,8 +7,8 @@ You need Go 1.27 or later. The devcontainer has that and every other tool mentio
 ```bash
 go build -o depflow .    # Build the binary
 go test ./... -v         # Run the tests
-go test ./... -cover     # Show the test coverage
 go vet ./...             # Look for suspicious code
+scripts/test-coverage.sh # Run the tests with the race detector and check the coverage
 ```
 
 ## Before you commit
@@ -16,8 +16,9 @@ go vet ./...             # Look for suspicious code
 The project uses [pre-commit](https://pre-commit.com). Run `pre-commit install` once, and every commit is checked:
 
 - The **tests** pass with the race detector on.
-- **Coverage** is at least 80% across all packages.
-- **golangci-lint** has no complaints.
+- **Coverage** across all packages meets the minimum set in `scripts/test-coverage.sh`.
+- **golangci-lint** has no complaints, and the code is formatted with `gofumpt`.
+- **go.mod** and **go.sum** are tidy (`go mod tidy` changes nothing).
 - The **commit message** follows [Conventional Commits](https://www.conventionalcommits.org) (checked by Commitizen).
 - Files are tidy: valid JSON and YAML, no trailing whitespace, nothing too large.
 
@@ -25,7 +26,7 @@ To check everything without committing, run `pre-commit run --all-files`.
 
 ## Find your way around
 
-- [AGENTS.md](AGENTS.md) explains the architecture, the conventions and the pitfalls. It is written for coding agents, but works just as well for people.
+- [AGENTS.md](AGENTS.md) explains the architecture and the conventions. It is written for coding agents, but works just as well for people.
 - [GLOSSARY.md](GLOSSARY.md) defines the words that the code and the documentation use.
 
 ## Documentation

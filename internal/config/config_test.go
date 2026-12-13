@@ -86,6 +86,23 @@ func TestDocumentedConfiguration(t *testing.T) {
 	}
 }
 
+func TestLoadAcceptsAManagedUsersRepository(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	data := "version: 1\nrepositories:\n  github.com/jdoe_acme/tool:\n    merge-method: rebase\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	document, err := Load(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, ok := document.Repositories["github.com/jdoe_acme/tool"]
+	if !ok || settings.MergeMethod == nil || *settings.MergeMethod != "rebase" {
+		t.Fatalf("repository preference = %+v, want rebase", document.Repositories)
+	}
+}
+
 func TestInvalidDocuments(t *testing.T) {
 	t.Parallel()
 	for _, data := range []string{

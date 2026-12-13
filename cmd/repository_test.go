@@ -113,6 +113,34 @@ func TestResolvedRepositoryIsUsedWithoutRewriting(t *testing.T) {
 	}
 }
 
+func TestExecuteAcceptsAManagedUsersRepository(t *testing.T) {
+	t.Parallel()
+
+	const want = "github.com/jdoe_acme/tool"
+	for _, test := range []struct {
+		name string
+		args []string
+	}{
+		{name: "with --repo", args: []string{"--repo", "jdoe_acme/tool", "execute"}},
+		{name: "without --repo", args: []string{"execute"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			pr := dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false)
+			pr.URL = "https://github.com/jdoe_acme/tool/pull/42"
+			fake := fakeGitHub(&fakeLister{pullRequests: []githubcli.PullRequest{pr}})
+
+			run := runWithDeps(t, commandDeps{lister: fake, operator: fake}, "", test.args...)
+			if run.err != nil {
+				t.Fatalf("Execute() error = %v", run.err)
+			}
+			assertAllReposEqual(t, callRepos(fake, githubtest.OpReadCapabilities), want)
+			assertAllReposEqual(t, callRepos(fake, githubtest.OpMerge), want)
+		})
+	}
+}
+
 func TestCommandsUseTheRepositoryDiscoveryFound(t *testing.T) {
 	t.Parallel()
 

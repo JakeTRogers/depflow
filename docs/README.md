@@ -4,7 +4,7 @@ New to depflow? Start with the [README](../README.md).
 
 | Page | What it covers |
 | --- | --- |
-| [Setup](setup.md) | Installing, logging in, choosing a repository, GitHub Enterprise Server, shell completion |
+| [Setup](setup.md) | Installing, logging in, choosing a repository, GitHub Enterprise, shell completion |
 | [Filtering](filtering.md) | Choosing which Dependabot PRs to include |
 | [Planning](planning.md) | The order PRs are merged in, and how to change it |
 | [Executing](executing.md) | What happens to each PR, what happens when one fails, and every `execute` flag |

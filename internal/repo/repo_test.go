@@ -24,6 +24,7 @@ func TestParse(t *testing.T) {
 		{name: "uppercase default host is lowercased", input: "acme/tool", defaultHost: "GHES.example.com", want: "ghes.example.com/acme/tool"},
 		{name: "surrounding space is ignored", input: " acme/tool\n", defaultHost: DefaultHost, want: "github.com/acme/tool"},
 		{name: "names may contain dots, underscores and dashes", input: "acme/my_tool.go-v2", defaultHost: DefaultHost, want: "github.com/acme/my_tool.go-v2"},
+		{name: "managed user owner has an underscore", input: "mona-cat_octo/tool", defaultHost: DefaultHost, want: "github.com/mona-cat_octo/tool"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -62,7 +63,7 @@ func TestParseRejectsInvalidRepositories(t *testing.T) {
 		{name: "dot-dot owner", input: "github.com/../tool", defaultHost: DefaultHost, quoted: "github.com/../tool"},
 		{name: "URL", input: "https://github.com/acme/tool", defaultHost: DefaultHost, quoted: "https://github.com/acme/tool"},
 		{name: "invalid default host", input: "acme/tool", defaultHost: "bad host", quoted: "bad host/acme/tool"},
-		{name: "owner with underscore", input: "ac_me/tool", defaultHost: DefaultHost, quoted: "github.com/ac_me/tool"},
+		{name: "owner starting with an underscore", input: "_acme/tool", defaultHost: DefaultHost, quoted: "github.com/_acme/tool"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -195,6 +196,7 @@ func TestFromURL(t *testing.T) {
 	}{
 		{name: "github.com", url: "https://github.com/acme/tool", want: "github.com/acme/tool"},
 		{name: "enterprise host and mixed case", url: "https://GHES.example.com/Acme/Tool", want: "ghes.example.com/acme/tool"},
+		{name: "managed user owner", url: "https://github.com/jdoe_acme/tool", want: "github.com/jdoe_acme/tool"},
 		{name: "not https", url: "http://github.com/acme/tool"},
 		{name: "no host", url: "https:///acme/tool"},
 		{name: "credentials", url: "https://user@github.com/acme/tool"},
@@ -233,13 +235,14 @@ func TestFromPullRequestURL(t *testing.T) {
 	}{
 		{name: "github.com", url: "https://github.com/acme/tool/pull/12", want: "github.com/acme/tool"},
 		{name: "enterprise host and mixed case", url: "https://GHES.example.com/Acme/Tool/pull/12", want: "ghes.example.com/acme/tool"},
+		{name: "managed user owner", url: "https://github.com/jdoe_acme/tool/pull/12", want: "github.com/jdoe_acme/tool"},
 		{name: "trailing slash", url: "https://github.com/acme/tool/pull/12/", want: "github.com/acme/tool"},
 		{name: "not https", url: "http://github.com/acme/tool/pull/12"},
 		{name: "no host", url: "https:///acme/tool/pull/12"},
 		{name: "repository URL", url: "https://github.com/acme/tool"},
 		{name: "issue URL", url: "https://github.com/acme/tool/issues/12"},
 		{name: "too short", url: "https://ghes.example.com/pr/12"},
-		{name: "invalid owner", url: "https://github.com/ac_me/tool/pull/12"},
+		{name: "invalid owner", url: "https://github.com/_acme/tool/pull/12"},
 		{name: "unparseable", url: "https://github.com/%zz/tool/pull/12"},
 		{name: "empty", url: ""},
 	}

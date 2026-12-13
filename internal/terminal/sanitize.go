@@ -15,7 +15,7 @@ func Sanitize(value string) string {
 	builder.Grow(len(value))
 
 	changed := false
-	for i := 0; i < len(value); i++ {
+	for i := range len(value) {
 		if shouldStripControlByte(value[i]) {
 			changed = true
 			continue
