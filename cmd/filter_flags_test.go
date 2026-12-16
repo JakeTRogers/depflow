@@ -113,7 +113,7 @@ func TestExecuteCommandSkipsDraftsByDefault(t *testing.T) {
 		},
 	}
 
-	stdout, err := executeTestCommand(t, lister, "execute", "--dry-run")
+	stdout, err := executeTestCommand(t, lister, "-v", "execute", "--dry-run")
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
@@ -399,9 +399,9 @@ func TestDependencyTypeFilterAppliesToEveryCommand(t *testing.T) {
 			want: append([]string{"Planned order for 1 Dependabot pull request(s)\n", "Excluded by filters (4):\n"}, excludedReasons...),
 		},
 		{
-			name: "execute excludes the rest with reasons",
-			args: []string{"execute", "--dry-run"},
-			want: append([]string{"Excluded by filters (4):\n", "Dry run: 1 PR(s) would be processed in this order:", "1. #31 "}, excludedReasons...),
+			name: "execute excludes the rest, with reasons for -v",
+			args: []string{"-v", "execute", "--dry-run"},
+			want: append([]string{"Excluded by filters: #32, #33, #34, #35\n", "Dry run: 1 PR would be processed in this order:", "1. #31 "}, excludedReasons...),
 		},
 	}
 	for _, test := range tests {

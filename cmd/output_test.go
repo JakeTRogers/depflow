@@ -7,10 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
-	"github.com/JakeTRogers/depflow/v3/internal/executor"
 	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
 	"github.com/JakeTRogers/depflow/v3/internal/githubtest"
 	"github.com/JakeTRogers/depflow/v3/internal/planfile"
@@ -222,74 +220,6 @@ func TestWriteExcludedPRsSanitizesTitlesAndReasons(t *testing.T) {
 	}
 	if !strings.Contains(got, `change-kind [31m"major" not in --change-kind allow-list`) {
 		t.Fatalf("excluded output = %q, want sanitized reason", got)
-	}
-}
-
-func TestPrintDryRunAndResultSanitizeTitlesAndErrors(t *testing.T) {
-	t.Parallel()
-
-	plan := planner.Plan{Items: []planner.PlannedPR{{
-		PR: dependabot.PR{
-			Number: 5,
-			Title:  "Bump \x1b[31mactions/cache\x07",
-		},
-		Bucket: planner.BucketCI,
-		Reason: "GitHub Actions ecosystem update sorts first\x1b[0m",
-	}}}
-
-	var dryRunOutput bytes.Buffer
-	if err := printDryRun(&dryRunOutput, plan); err != nil {
-		t.Fatalf("printDryRun() error = %v", err)
-	}
-	if strings.ContainsAny(dryRunOutput.String(), "\x00\x07\x1b\x7f") {
-		t.Fatalf("dry-run output contains terminal control bytes: %q", dryRunOutput.String())
-	}
-
-	result := &executor.Result{Processed: []executor.PRResult{{
-		Item:  planner.PlannedPR{PR: dependabot.PR{Number: 5, Title: "Bump \x1b[31mactions/cache\x07"}},
-		Error: errors.New("merge failed at https://example.test/pr/5\x1b]8;;evil\x07"),
-	}}}
-
-	var resultOutput bytes.Buffer
-	if err := printResult(&resultOutput, result, nil, false); err != nil {
-		t.Fatalf("printResult() error = %v", err)
-	}
-
-	got := resultOutput.String()
-	if strings.ContainsAny(got, "\x00\x07\x1b\x7f") {
-		t.Fatalf("result output contains terminal control bytes: %q", got)
-	}
-	if !strings.Contains(got, "#5 Bump [31mactions/cache") {
-		t.Fatalf("result output = %q, want sanitized title", got)
-	}
-	if !strings.Contains(got, "merge failed at https://example.test/pr/5]8;;evil") {
-		t.Fatalf("result output = %q, want sanitized error", got)
-	}
-}
-
-func TestPrintResultShowTimingIncludesDuration(t *testing.T) {
-	t.Parallel()
-
-	result := &executor.Result{Processed: []executor.PRResult{{
-		Item:     planner.PlannedPR{PR: dependabot.PR{Number: 9, Title: "Bump foo"}},
-		Outcome:  executor.OutcomeMerged,
-		Duration: 90 * time.Second,
-	}}}
-
-	var withTiming bytes.Buffer
-	if err := printResult(&withTiming, result, nil, true); err != nil {
-		t.Fatalf("printResult() error = %v", err)
-	}
-	if !strings.Contains(withTiming.String(), "(1m30s)") {
-		t.Fatalf("result output = %q, want duration", withTiming.String())
-	}
-
-	var withoutTiming bytes.Buffer
-	if err := printResult(&withoutTiming, result, nil, false); err != nil {
-		t.Fatalf("printResult() error = %v", err)
-	}
-	if strings.Contains(withoutTiming.String(), "1m30s") {
-		t.Fatalf("result output = %q, want no duration when --show-timing is unset", withoutTiming.String())
 	}
 }
 

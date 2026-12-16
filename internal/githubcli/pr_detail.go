@@ -2,7 +2,6 @@ package githubcli
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
@@ -48,7 +47,7 @@ func (c *client) ViewPullRequest(ctx context.Context, repository repo.Repository
 
 	var detail PRDetail
 	if err := c.runJSON(ctx, &detail, args...); err != nil {
-		return PRDetail{}, fmt.Errorf("viewing pull request #%d: %w", number, err)
+		return PRDetail{}, &OperationError{PR: number, Operation: "viewing the PR", Err: err}
 	}
 
 	return detail, nil

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/JakeTRogers/depflow/v3/internal/executor"
 	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
@@ -264,7 +266,7 @@ func TestExecuteCommandDryRunPrintsPlanWithoutResolvingRepoOrExecuting(t *testin
 		t.Fatalf("Execute() error = %v", err)
 	}
 
-	if !strings.Contains(stdout.String(), "Dry run: 1 PR(s) would be processed in this order:") {
+	if !strings.Contains(stdout.String(), "Dry run: 1 PR would be processed in this order:") {
 		t.Fatalf("stdout = %q, want dry-run header", stdout.String())
 	}
 	if !strings.Contains(stdout.String(), "1. #42 [patch] Bump lodash from 4.17.20 to 4.17.21") {
@@ -315,8 +317,67 @@ func TestExecuteCommandAdminFlagPassesAdminOverrideToMerge(t *testing.T) {
 	if merges := operator.Calls(githubtest.OpMerge); len(merges) != 1 || !merges[0].Admin {
 		t.Fatalf("merge calls = %+v, want one admin merge", merges)
 	}
-	if !strings.Contains(stdout.String(), "#42 Bump lodash from 4.17.20 to 4.17.21 — merged") {
-		t.Fatalf("stdout = %q, want merged execution summary", stdout.String())
+	if !strings.Contains(stdout.String(), "✅ #42 Bump lodash from 4.17.20 to 4.17.21\n") {
+		t.Fatalf("stdout = %q, want the PR merged", stdout.String())
+	}
+}
+
+// TestExecuteVerbosity runs one admin merge past a failed check with stderr redirected, where no
+// progress bar is drawn and every line has to reach stderr by itself.
+func TestExecuteVerbosity(t *testing.T) {
+	t.Parallel()
+
+	const (
+		warning = "⚠️ Warning: merging #13 despite failed checks: ci\n"
+		step    = "  #13: merged\n"
+	)
+	records := []string{
+		`level=WARN msg="admin override: continuing despite failed CI checks" pr=13 failed_checks=1`,
+		`level=WARN msg="admin override: bypassed failed check" pr=13 check=ci conclusion=failure`,
+		`level=INFO msg=merged number=13`,
+		`level=DEBUG msg="checks still pending, waiting" number=13`,
+	}
+	log := []string{"level="}
+	text := []string{warning, step}
+	tests := []struct {
+		name      string
+		verbosity []string
+		want      []string
+		hidden    []string
+	}{
+		{name: "default", want: []string{warning}, hidden: append(log, step)},
+		{name: "-v", verbosity: []string{"-v"}, want: text, hidden: log},
+		{name: "-vv", verbosity: []string{"-vv"}, want: records, hidden: text},
+		{name: "-vvv", verbosity: []string{"-vvv"}, want: records, hidden: text},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				// #13 is first in the plan. Its check is pending at the first look, then fails.
+				operator := fakeGitHub(planFileFixture())
+				operator.Push(13, "pr-13-failing", []githubtest.Check{{Name: "ci", Conclusion: "failure", After: time.Second}})
+				args := append(test.verbosity, "--repo", "owner/repo", "--limit", "1", "execute", "--admin")
+				run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator}, "", args...)
+				if run.err != nil {
+					t.Fatalf("Execute() error = %v\n%s", run.err, run.stdout)
+				}
+				if strings.Count(run.stdout, "✅ #13 Bump actions/checkout from 4.1.0 to 4.1.1\n") != 1 {
+					t.Errorf("stdout should have the result of #13 once:\n%s", run.stdout)
+				}
+				for _, text := range test.want {
+					if strings.Count(run.stderr, text) != 1 {
+						t.Errorf("stderr should contain %q once:\n%s", text, run.stderr)
+					}
+				}
+				for _, text := range test.hidden {
+					if strings.Contains(run.stderr, text) {
+						t.Errorf("stderr should not contain %q:\n%s", text, run.stderr)
+					}
+				}
+			})
+		})
 	}
 }
 
@@ -359,11 +420,8 @@ func TestExecuteCommandExcludesMajorUpdatesByDefault(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
-	if !strings.Contains(stdout.String(), "Excluded by filters (1):") {
+	if !strings.Contains(stdout.String(), "⚪ Excluded by filters: #2\n") {
 		t.Fatalf("stdout = %q, want exclusion notice", stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "#2 Bump github.com/pkg/errors from 0.9.1 to 1.0.0") {
-		t.Fatalf("stdout = %q, want excluded major PR", stdout.String())
 	}
 	if resolver.calls != 1 {
 		t.Fatalf("ResolveRepo() calls = %d, want 1", resolver.calls)
@@ -401,7 +459,7 @@ func TestExecuteCommandAllMajorIsNoOp(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
-	if !strings.Contains(stdout.String(), "Excluded by filters (1):") {
+	if !strings.Contains(stdout.String(), "⚪ Excluded by filters: #2\n") {
 		t.Fatalf("stdout = %q, want exclusion notice", stdout.String())
 	}
 	if !strings.Contains(stdout.String(), noEligiblePRsMessage) {
@@ -446,10 +504,10 @@ func TestExecuteCommandDryRunWithExclusions(t *testing.T) {
 		t.Fatalf("Execute() error = %v", err)
 	}
 
-	if !strings.Contains(stdout, "Excluded by filters (1):") {
+	if !strings.Contains(stdout, "⚪ Excluded by filters: #2\n") {
 		t.Fatalf("stdout = %q, want exclusion notice", stdout)
 	}
-	if !strings.Contains(stdout, "Dry run: 1 PR(s) would be processed in this order:") {
+	if !strings.Contains(stdout, "Dry run: 1 PR would be processed in this order:") {
 		t.Fatalf("stdout = %q, want filtered dry-run header", stdout)
 	}
 	if !strings.Contains(stdout, "1. #1 [patch] Bump lodash from 4.17.20 to 4.17.21") {
@@ -491,7 +549,7 @@ func TestExecuteCommandChangeKindAllIncludesAllPRs(t *testing.T) {
 	if strings.Contains(stdout, "Excluded by filters") {
 		t.Fatalf("stdout = %q, should not exclude majors with --change-kind=all", stdout)
 	}
-	if !strings.Contains(stdout, "Dry run: 2 PR(s) would be processed in this order:") {
+	if !strings.Contains(stdout, "Dry run: 2 PRs would be processed in this order:") {
 		t.Fatalf("stdout = %q, want full dry-run header", stdout)
 	}
 	if !strings.Contains(stdout, "2. #2 [major] Bump github.com/pkg/errors from 0.9.1 to 1.0.0") {
@@ -537,11 +595,8 @@ func TestExecuteCommandPropagatesExecutorFailure(t *testing.T) {
 	if merges := operator.Calls(githubtest.OpMerge); len(merges) != 0 {
 		t.Fatalf("merge calls = %v, want no merge attempts after executor failure", merges)
 	}
-	if !strings.Contains(stdout.String(), "Execution Summary") {
-		t.Fatalf("stdout = %q, want execution summary", stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "#42 Bump lodash from 4.17.20 to 4.17.21") || !strings.Contains(stdout.String(), "failed") {
-		t.Fatalf("stdout = %q, want failed PR summary", stdout.String())
+	if want := "🔴 #42 Bump lodash from 4.17.20 to 4.17.21: check \"ci\" failed\n\n📊 Summary: 0 merged, 1 failed (#42)\n"; stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
 }
 
@@ -591,11 +646,10 @@ func TestExecuteCommandReportsPostMergeFailure(t *testing.T) {
 	if !errors.Is(err, executor.ErrExecutionFailed) {
 		t.Fatalf("error = %v, want ErrExecutionFailed", err)
 	}
-	if !strings.Contains(stdout.String(), "#1 Bump alpha from 4.17.20 to 4.17.21 — merged, post-merge CI failed (") {
-		t.Fatalf("stdout = %q, want the PR reported as merged, post-merge CI failed", stdout.String())
-	}
-	if !strings.Contains(stdout.String(), "\nMerged: 0\nMerged, post-merge CI failed: #1\n") || strings.Contains(stdout.String(), "Failed:") {
-		t.Fatalf("stdout = %q, want the PR in its own totals line, not among the failed PRs", stdout.String())
+	want := "🔴 #1 Bump alpha from 4.17.20 to 4.17.21: merged, but post-merge CI failed: run \"CI\" failed on branch main\n\n" +
+		"📊 Summary: 0 merged, 1 merged but post-merge CI failed (#1), 1 not attempted (#2)\n"
+	if stdout.String() != want {
+		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
 	if merges := operator.Calls(githubtest.OpMerge); len(merges) != 1 {
 		t.Fatalf("merge calls = %v, want one merge attempt", merges)

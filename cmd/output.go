@@ -6,7 +6,9 @@ import (
 	"strings"
 
 	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
+	"github.com/JakeTRogers/depflow/v3/internal/planner"
 	"github.com/JakeTRogers/depflow/v3/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/JakeTRogers/depflow/v3/internal/terminal"
 )
 
@@ -31,15 +33,36 @@ func writeExcludedPRs(writer io.Writer, heading string, excluded []dependabot.Ex
 	return nil
 }
 
+// writeExcludedAndDeferred says which PRs the filters excluded from a run and how many --limit
+// deferred and, when verbose is set, why the filters did.
+func writeExcludedAndDeferred(out printer, selected selection.Result, limit int, verbose bool) error {
+	if excluded := selected.Excluded; len(excluded) > 0 {
+		numbers := prNumbers(excluded, func(ex dependabot.ExcludedPR) int { return ex.PR.Number })
+		if err := out.status(status.LeftOut, "%s: %s", excludedPRsHeading, formatPRNumbers(numbers)); err != nil {
+			return err
+		}
+		if verbose {
+			for _, ex := range excluded {
+				if err := out.line(detail("#%d %s — %s", ex.PR.Number, oneLine(ex.PR.Title), oneLine(ex.Reason))); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return writeLimitNotice(out, len(selected.Deferred), limit)
+}
+
+// orderLine is the line of a planned PR, the one at index i, in the order of a run.
+func orderLine(i int, item planner.PlannedPR) string {
+	return sanitize(fmt.Sprintf("%d. #%d [%s] %s", i+1, item.PR.Number, item.Bucket, oneLine(item.PR.Title)))
+}
+
 // writeLimitNotice reports how many eligible PRs were deferred because --limit was reached.
-func writeLimitNotice(writer io.Writer, deferred, limit int) error {
+func writeLimitNotice(out printer, deferred, limit int) error {
 	if deferred == 0 {
 		return nil
 	}
-	if _, err := fmt.Fprintf(writer, "Not included: %d more eligible PR(s) %s\n", deferred, selection.DeferredReason(limit)); err != nil {
-		return fmt.Errorf("writing limit notice: %w", err)
-	}
-	return nil
+	return out.status(status.Deferred, "Not included: %d more eligible PR(s) %s", deferred, selection.DeferredReason(limit))
 }
 
 func rerunWithRepoHint(suffix string) string {
@@ -67,10 +90,21 @@ func sanitize(value string) string {
 	return terminal.Sanitize(value)
 }
 
-func sanitizeError(err error) string {
-	if err == nil {
-		return ""
-	}
+// detail returns a line that only -v adds: plain text, indented under the status lines.
+func detail(format string, args ...any) string {
+	return "  " + sanitize(fmt.Sprintf(format, args...))
+}
 
-	return sanitize(err.Error())
+// count returns n things in words, as in "1 PR" or "3 PRs".
+func count(n int, thing string) string {
+	if n != 1 {
+		thing += "s"
+	}
+	return fmt.Sprintf("%d %s", n, thing)
+}
+
+// oneLine joins the lines of value with spaces. A title or a message from gh can hold line breaks,
+// which would spread it over several lines of output.
+func oneLine(value string) string {
+	return strings.Join(strings.Fields(value), " ")
 }

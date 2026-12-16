@@ -27,7 +27,7 @@ By default, `plan` and `execute` leave out **major updates** and **drafts**. `sc
 
 To give a flag several values, repeat it or separate them with commas. Upper and lower case don't matter.
 
-`plan` and `execute` list the PRs they leave out under `Excluded by filters`, each with its reason. If that is all of them, `execute` prints `Nothing to do after applying filters.` and changes nothing. `scan` leaves PRs out without listing them.
+`plan` lists the PRs it leaves out under `Excluded by filters`, each with its reason. `execute` gives only their numbers, and their titles and reasons with `-v`. If that is all of them, `execute` prints `Nothing to do after applying filters.` and changes nothing. `scan` leaves PRs out without listing them.
 
 If there are no Dependabot PRs at all, every command prints `No open Dependabot pull requests found.`
 

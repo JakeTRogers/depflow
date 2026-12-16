@@ -14,12 +14,15 @@ import (
 
 // defaultHost is the host of a bare OWNER/REPO: GH_HOST when set, else github.com.
 func defaultHost(deps commandDeps) string {
-	if deps.getenv != nil {
-		if host := strings.TrimSpace(deps.getenv("GH_HOST")); host != "" {
-			return host
-		}
+	if host := strings.TrimSpace(deps.env("GH_HOST")); host != "" {
+		return host
 	}
 	return repo.DefaultHost
+}
+
+// displayRepository names repository for output, with its host only when that isn't github.com.
+func displayRepository(repository repo.Repository) string {
+	return strings.TrimPrefix(repository.String(), repo.DefaultHost+"/")
 }
 
 // targetRepository returns the repository --repo names, or the zero Repository when --repo is

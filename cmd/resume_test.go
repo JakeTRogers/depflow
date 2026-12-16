@@ -110,10 +110,9 @@ func TestExecuteWritesResumePlanAfterFailure(t *testing.T) {
 		hintPrefix = "To continue, run in PowerShell: depflow --repo='owner/repo' execute --merge-method='squash' --poll-interval='5s' --show-timing --plan "
 	}
 	for _, fragment := range []string{
-		"Not attempted: #10, #11\n",
-		"Resume plan for 3 PR(s) written to ",
-		"(#13 failed and is listed first; change it to skip to leave it out).\n",
-		hintPrefix,
+		"📊 Summary: 0 merged, 1 failed (#13), 2 not attempted (#10, #11)\n",
+		"📝 " + hintPrefix,
+		"\n   #13 is listed first. To leave it out, change its line to skip.\n",
 	} {
 		if !strings.Contains(run.stdout, fragment) {
 			t.Fatalf("stdout missing %q:\n%s", fragment, run.stdout)
@@ -130,7 +129,7 @@ func TestExecuteWritesResumePlanAfterFailure(t *testing.T) {
 
 	resumed := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: githubtest.New()}, "",
 		"--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
-	if resumed.err != nil || !strings.Contains(resumed.stdout, "Dry run: 3 PR(s) would be processed in this order:") || !strings.Contains(resumed.stdout, "1. #13 [ci]") {
+	if resumed.err != nil || !strings.Contains(resumed.stdout, "Dry run: 3 PRs would be processed in this order:") || !strings.Contains(resumed.stdout, "1. #13 [ci]") {
 		t.Fatalf("resumed dry run = %v:\n%s", resumed.err, resumed.stdout)
 	}
 }
@@ -184,16 +183,15 @@ func TestExecuteLeavesPostMergeCIFailureOutOfResumePlan(t *testing.T) {
 	}
 
 	for _, fragment := range []string{
-		"#13 Bump actions/checkout from 4.1.0 to 4.1.1 — merged, post-merge CI failed (",
-		"\nMerged: 0\nMerged, post-merge CI failed: #13\nNot attempted: #10, #11\n",
-		"Resume plan for 2 PR(s) written to ",
+		"🔴 #13 Bump actions/checkout from 4.1.0 to 4.1.1: merged, but post-merge CI failed: run \"CI\" failed on branch main\n",
+		"📊 Summary: 0 merged, 1 merged but post-merge CI failed (#13), 2 not attempted (#10, #11)\n📝 To continue",
 	} {
 		if !strings.Contains(run.stdout, fragment) {
 			t.Fatalf("stdout missing %q:\n%s", fragment, run.stdout)
 		}
 	}
-	if strings.Contains(run.stdout, "Failed:") || strings.Contains(run.stdout, "listed first") {
-		t.Fatalf("summary or resume note lists merged #13 as failed:\n%s", run.stdout)
+	if strings.Contains(run.stdout, "listed first") {
+		t.Fatalf("resume note lists merged #13 as failed:\n%s", run.stdout)
 	}
 	if _, parsed := readResumePlan(t, dir); !reflect.DeepEqual(pickNumbers(parsed), []int{10, 11}) {
 		t.Fatalf("resume plan picks = %v, want [10 11]", pickNumbers(parsed))
@@ -216,8 +214,8 @@ func TestExecuteReportsPRClosedDuringRun(t *testing.T) {
 		t.Fatalf("merges = %s, want #13 and #11", merges)
 	}
 	for _, fragment := range []string{
-		"#10 Bump lodash from 4.17.20 to 4.17.21 — closed during run\n",
-		"Merged: 2\n",
+		"⚪ #10 Bump lodash from 4.17.20 to 4.17.21: closed during run\n",
+		"📊 Summary: 2 merged, 1 closed during run (#10)\n",
 	} {
 		if !strings.Contains(run.stdout, fragment) {
 			t.Fatalf("stdout missing %q:\n%s", fragment, run.stdout)
@@ -238,7 +236,7 @@ func TestExecuteWritesNoResumePlanAfterSuccess(t *testing.T) {
 		t.Fatalf("Execute() error = %v\n%s", run.err, run.stdout)
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 || strings.Contains(run.stdout, "Resume plan") || strings.Contains(run.stdout, "Not attempted") {
+	if err != nil || len(entries) != 0 || strings.Contains(run.stdout, "To continue") || strings.Contains(run.stdout, "not attempted") {
 		t.Fatalf("successful run left resume output: entries=%v err=%v\n%s", entries, err, run.stdout)
 	}
 }
@@ -252,7 +250,7 @@ func TestExecuteSkipFailedContinuesAndResumesFailedPRs(t *testing.T) {
 	dir := t.TempDir()
 	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator, resumeDir: dir}, "",
 		"--repo", "owner/repo", "execute", "--skip-failed", "--post-merge-delay", "1ms")
-	if !errors.Is(run.err, executor.ErrExecutionFailed) || !strings.Contains(run.err.Error(), "1 PR(s) set aside after failing: #13") {
+	if !errors.Is(run.err, executor.ErrExecutionFailed) || !strings.Contains(run.err.Error(), "1 PR set aside after failing: #13") {
 		t.Fatalf("error = %v, want set-aside error", run.err)
 	}
 	if merges := fmt.Sprint(operator.Calls(githubtest.OpMerge)); merges != "[merge #10 merge #11]" {
@@ -263,17 +261,13 @@ func TestExecuteSkipFailedContinuesAndResumesFailedPRs(t *testing.T) {
 		hintPrefix = "To continue, run in PowerShell: depflow --repo='owner/repo' execute --post-merge-delay='1ms' --skip-failed --plan "
 	}
 	for _, fragment := range []string{
-		"Merged: 2  Failed: #13\n",
-		"Resume plan for 1 PR(s) written to ",
-		"(#13 failed and is listed first; change it to skip to leave it out).\n",
+		"📊 Summary: 2 merged, 1 failed (#13)\n",
 		hintPrefix,
+		"\n   #13 is listed first. To leave it out, change its line to skip.\n",
 	} {
 		if !strings.Contains(run.stdout, fragment) {
 			t.Fatalf("stdout missing %q:\n%s", fragment, run.stdout)
 		}
-	}
-	if strings.Contains(run.stdout, "Not attempted") {
-		t.Fatalf("every PR was attempted:\n%s", run.stdout)
 	}
 }
 
@@ -309,7 +303,7 @@ func TestResumeHintRunsThroughCobra(t *testing.T) {
 			if err := root.Execute(); err != nil {
 				t.Fatalf("hinted command %q failed: %v\n%s", hint, err, stdout.String())
 			}
-			if !strings.Contains(stdout.String(), "Dry run: 2 PR(s) would be processed in this order:") {
+			if !strings.Contains(stdout.String(), "Dry run: 2 PRs would be processed in this order:") {
 				t.Fatalf("hinted command %q did not run the resume plan:\n%s", hint, stdout.String())
 			}
 

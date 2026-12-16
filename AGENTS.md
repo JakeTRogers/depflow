@@ -14,6 +14,7 @@ Go CLI that finds open Dependabot pull requests, plans a deterministic order, an
 ## Conventions
 
 - Pass every string that came from GitHub through `terminal.Sanitize` before printing it.
+- A status line's marker and its color are declared once, in the table in `internal/status/status.go`, and printed with that declaration, as in `deps.printStatus(w, status.Merged, ...)`, which sanitizes its text before it adds the color.
 - Tests in `cmd`, `discovery` and `executor` use the in-memory `githubtest.GitHub`: describe its state, timed changes included, and assert on the calls it records. Run anything that waits inside `synctest.Test`, where time is virtual, and assert exact durations. In `githubcli`, `stubExecutor` stands in for `gh`.
 - `README.md` is a landing page for people who have never heard of depflow, so keep it short. Document flags and behavior in the `docs/` page for the task. The release archives ship `docs/*.md`, so write them for users.
 - When `plan` or `execute` output changes, remake the README's recording with `uv run docs/demo/record.py` (about six minutes, no GitHub access).

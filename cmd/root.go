@@ -3,7 +3,7 @@ package cmd
 
 import (
 	"context"
-	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -11,7 +11,9 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/discovery"
 	"github.com/JakeTRogers/depflow/v3/internal/executor"
 	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/progress"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 )
 
@@ -31,6 +33,12 @@ type commandDeps struct {
 	resumeGOOS string
 	// getenv reads the environment, such as GH_HOST; nil reads an empty environment.
 	getenv func(string) string
+	// isTerminal reports whether an output stream is a terminal that can show color; nil means that
+	// none is.
+	isTerminal func(io.Writer) bool
+	// survivePipes makes a write to a closed stdout or stderr fail, where it would otherwise end the
+	// process; nil leaves that as it is.
+	survivePipes func()
 }
 
 type commandOptions struct {
@@ -49,19 +57,33 @@ type commandOptions struct {
 	securityOnly        bool
 }
 
+// verbose reports whether to print the details that -v adds, which the debug log goes with too.
+func (o *commandOptions) verbose() bool {
+	return progress.FromCount(o.verbosity) >= progress.Verbose
+}
+
 const defaultPullRequestLimit = 100
 
-func defaultDeps() (commandDeps, error) {
+func defaultDeps() commandDeps {
 	client := githubcli.NewLazyClient()
 
 	return commandDeps{
-		lister:    client,
-		operator:  client,
-		resolver:  client,
-		editor:    newTerminalEditor(),
-		resumeDir: os.TempDir(),
-		getenv:    os.Getenv,
-	}, nil
+		lister:       client,
+		operator:     client,
+		resolver:     client,
+		editor:       newTerminalEditor(),
+		resumeDir:    os.TempDir(),
+		getenv:       os.Getenv,
+		isTerminal:   status.IsTerminal,
+		survivePipes: survivePipes,
+	}
+}
+
+// survivePipes makes a write to a closed stdout or stderr fail, where SIGPIPE would otherwise end
+// the process, until it exits. It receives the signal rather than ignoring it, since gh would
+// inherit an ignored signal, but not a received one.
+func survivePipes() {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 }
 
 func newRootCommand(deps commandDeps) *cobra.Command {
@@ -77,7 +99,7 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 	cmd.PersistentFlags().StringVar(&opts.repo, "repo", "", "GitHub repository in [HOST/]OWNER/REPO format")
 	cmd.PersistentFlags().StringVar(&opts.configPath, "config", "", "use this YAML preferences file instead of the user default")
 	cmd.PersistentFlags().IntVar(&opts.limit, "limit", defaultPullRequestLimit, "maximum number of Dependabot pull requests to return after filtering")
-	cmd.PersistentFlags().CountVarP(&opts.verbosity, "verbose", "v", "increase log verbosity (-v info, -vv debug, -vvv trace)")
+	cmd.PersistentFlags().CountVarP(&opts.verbosity, "verbose", "v", "show more of a run: its details and the steps of each PR (-v), or the debug log (-vv)")
 	cmd.PersistentFlags().StringSliceVar(&opts.ecosystems, "ecosystem", nil, "only include PRs from these ecosystems (repeatable or comma-separated)")
 	cmd.PersistentFlags().StringSliceVar(&opts.excludeEcosystems, "exclude-ecosystem", nil, "exclude PRs from these ecosystems (repeatable or comma-separated)")
 	cmd.PersistentFlags().StringSliceVar(&opts.dependencies, "dependency", nil, "only include PRs whose dependency name contains one of these substrings (repeatable or comma-separated)")
@@ -102,25 +124,16 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 
 // Execute runs the root command and exits non-zero on failure.
 func Execute() {
-	if err := execute(); err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, sanitize(err.Error()))
+	deps := defaultDeps()
+	if err := execute(deps); err != nil {
+		reportError(deps.printer(os.Stderr), err)
 		os.Exit(1)
 	}
 }
 
-func execute() error {
-	deps, err := defaultDeps()
-	if err != nil {
-		return err
-	}
-
+func execute(deps commandDeps) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	rootCmd := newRootCommand(deps)
-	if err := rootCmd.ExecuteContext(ctx); err != nil {
-		return err
-	}
-
-	return nil
+	return newRootCommand(deps).ExecuteContext(ctx)
 }

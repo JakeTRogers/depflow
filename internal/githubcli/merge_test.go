@@ -103,7 +103,7 @@ func TestMergePullRequestWrapsErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("MergePullRequest() error = nil, want non-nil")
 	}
-	if !strings.Contains(err.Error(), "merging pull request #42") {
+	if !strings.Contains(err.Error(), "PR #42: merging the PR") {
 		t.Fatalf("error %q does not include context", err)
 	}
 }

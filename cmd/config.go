@@ -13,6 +13,7 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/config"
 	"github.com/JakeTRogers/depflow/v3/internal/merge"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -117,7 +118,7 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err := config.Update(path, func(document *config.Document) error { return document.Set(repository, args[0], args[1]) }); err != nil {
 				return err
 			}
-			return printLine(cmd.OutOrStdout(), fmt.Sprintf("Set %s = %s (%s)", args[0], args[1], scopeName(repository)))
+			return deps.printStatus(cmd.OutOrStdout(), status.Configured, "Set %s = %s (%s)", args[0], args[1], scopeName(repository))
 		},
 	}
 	var yes bool
@@ -141,7 +142,7 @@ func newConfigCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err := config.Update(path, func(document *config.Document) error { return document.Reset(repository, key) }); err != nil {
 				return err
 			}
-			return printLine(cmd.OutOrStdout(), "Removed saved overrides ("+scopeName(repository)+"); inherited values now apply")
+			return deps.printStatus(cmd.OutOrStdout(), status.Configured, "Removed saved overrides (%s); inherited values now apply", scopeName(repository))
 		},
 	}
 	reset.Flags().BoolVar(&yes, "yes", false, "confirm resetting all preferences in the selected scope")
@@ -256,5 +257,5 @@ func editPreferences(cmd *cobra.Command, deps commandDeps, opts *commandOptions)
 	if err := config.SaveEdited(path, original, existed, document); err != nil {
 		return err
 	}
-	return printLine(cmd.OutOrStdout(), "Updated "+sanitize(filepath.Clean(path)))
+	return deps.printStatus(cmd.OutOrStdout(), status.Configured, "Updated %s", filepath.Clean(path))
 }

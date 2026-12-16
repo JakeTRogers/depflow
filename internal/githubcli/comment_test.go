@@ -58,20 +58,20 @@ func TestCommentOnPRFailures(t *testing.T) {
 			name:       "gh fails",
 			repository: ownerRepo,
 			executor:   &stubExecutor{err: errors.New("boom")},
-			want:       "commenting on pull request #42: running gh api repos/owner/repo/issues/42/comments: boom",
+			want:       "PR #42: commenting on the PR: running gh api repos/owner/repo/issues/42/comments: boom",
 			wantCalls:  1,
 		},
 		{
 			name:       "no comment ID returned",
 			repository: ownerRepo,
 			executor:   &stubExecutor{output: []byte(`{"id":null}`)},
-			want:       "commenting on pull request #42: GitHub returned no comment ID",
+			want:       "PR #42: commenting on the PR: GitHub returned no comment ID",
 			wantCalls:  1,
 		},
 		{
 			name:     "no repository",
 			executor: &stubExecutor{},
-			want:     "commenting on pull request #42: no repository given",
+			want:     "PR #42: commenting on the PR: no repository given",
 		},
 	}
 	for _, tc := range tests {

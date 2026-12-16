@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/planner"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
 	"github.com/JakeTRogers/depflow/v3/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 )
 
@@ -49,7 +50,7 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := warnUnmatchedEcosystems(cmd.ErrOrStderr(), prs, opts); err != nil {
+			if err := warnUnmatchedEcosystems(deps.printer(cmd.ErrOrStderr()), prs, opts); err != nil {
 				return err
 			}
 
@@ -60,10 +61,7 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 
 			plan, excluded := selected.Plan, selected.Excluded
 			if len(plan.Items) == 0 && len(excluded) == 0 {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), noOpenDependabotPRsMessage); err != nil {
-					return fmt.Errorf("writing plan output: %w", err)
-				}
-				return nil
+				return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noOpenDependabotPRsMessage)
 			}
 
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Planned order for %d Dependabot pull request(s)\n\n", len(plan.Items)); err != nil {
@@ -90,7 +88,7 @@ func newPlanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 					return fmt.Errorf("writing plan output spacing: %w", err)
 				}
 			}
-			return writeLimitNotice(cmd.OutOrStdout(), len(selected.Deferred), opts.limit)
+			return writeLimitNotice(deps.printer(cmd.OutOrStdout()), len(selected.Deferred), opts.limit)
 		},
 	}
 
@@ -165,7 +163,7 @@ func writeCompactPlan(writer io.Writer, plan planner.Plan) error {
 }
 
 func planCell(value string) string {
-	value = strings.Join(strings.Fields(sanitize(value)), " ")
+	value = oneLine(sanitize(value))
 	if value == "" {
 		return "unknown"
 	}
@@ -200,16 +198,16 @@ func writePlannedPR(writer io.Writer, index int, item planner.PlannedPR) error {
 // the current repository. Status messages go to stderr when the plan itself is written to stdout.
 func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, discovered repo.Repository, selected selection.Result, planOpts *planOptions) error {
 	toStdout := planOpts.output == "-"
-	status := cmd.OutOrStdout()
+	out := cmd.OutOrStdout()
 	if toStdout {
-		status = cmd.ErrOrStderr()
+		out = cmd.ErrOrStderr()
 	}
 
 	if selected.Empty() {
 		if len(selected.Excluded) == 0 {
-			return printLine(status, noOpenDependabotPRsMessage)
+			return deps.printStatus(out, status.LeftOut, noOpenDependabotPRsMessage)
 		}
-		return printLine(status, noEligiblePRsMessage)
+		return deps.printStatus(out, status.LeftOut, noEligiblePRsMessage)
 	}
 
 	repository, err := resolveRepository(cmd.Context(), deps, discovered)
@@ -247,8 +245,5 @@ func writePlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, d
 	if opts.repo != "" {
 		repoFlag = " --repo " + opts.repo
 	}
-	if _, err := fmt.Fprintf(status, "%s.\nEdit it, then run: depflow%s execute --plan %s\n", summary, repoFlag, planOpts.output); err != nil {
-		return fmt.Errorf("writing plan output: %w", err)
-	}
-	return nil
+	return deps.printStatus(out, status.PlanWritten, "%s.\n   Edit it, then run: depflow%s execute --plan %s", summary, repoFlag, planOpts.output)
 }

@@ -2,7 +2,6 @@ package githubcli
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 
 	"github.com/JakeTRogers/depflow/v3/internal/merge"
@@ -14,7 +13,7 @@ import (
 // verified.
 func (c *client) MergePullRequest(ctx context.Context, repository repo.Repository, number int, admin bool, method merge.Method, headSHA string) error {
 	if method.IsZero() {
-		return fmt.Errorf("merging pull request #%d: %w", number, merge.ErrNoMethod)
+		return &OperationError{PR: number, Operation: "merging the PR", Err: merge.ErrNoMethod}
 	}
 	args := []string{
 		"pr",
@@ -33,7 +32,7 @@ func (c *client) MergePullRequest(ctx context.Context, repository repo.Repositor
 	args = append(args, repository.RepoArgs()...)
 
 	if _, err := c.exec.Run(ctx, args...); err != nil {
-		return fmt.Errorf("merging pull request #%d: %w", number, err)
+		return &OperationError{PR: number, Operation: "merging the PR", Err: err}
 	}
 
 	return nil

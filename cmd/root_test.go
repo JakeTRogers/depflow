@@ -514,7 +514,7 @@ func TestScanCommandNoResults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if strings.TrimSpace(stdout) != "No open Dependabot pull requests found." {
+	if stdout != "⚪ No open Dependabot pull requests found.\n" {
 		t.Fatalf("stdout = %q", stdout)
 	}
 }
@@ -554,7 +554,7 @@ func TestPlanCommandNoResults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Execute() error = %v", err)
 	}
-	if strings.TrimSpace(stdout) != "No open Dependabot pull requests found." {
+	if stdout != "⚪ No open Dependabot pull requests found.\n" {
 		t.Fatalf("stdout = %q", stdout)
 	}
 }

@@ -7,6 +7,7 @@ import (
 
 	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
 	"github.com/JakeTRogers/depflow/v3/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 )
 
@@ -28,16 +29,13 @@ func newScanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := warnUnmatchedEcosystems(cmd.ErrOrStderr(), prs, opts); err != nil {
+			if err := warnUnmatchedEcosystems(deps.printer(cmd.ErrOrStderr()), prs, opts); err != nil {
 				return err
 			}
 
 			listed := selection.Select(prs, criteria).Plan.Items
 			if len(listed) == 0 {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), noOpenDependabotPRsMessage); err != nil {
-					return fmt.Errorf("writing scan output: %w", err)
-				}
-				return nil
+				return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noOpenDependabotPRsMessage)
 			}
 
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Found %d open Dependabot pull request(s)\n\n", len(listed)); err != nil {

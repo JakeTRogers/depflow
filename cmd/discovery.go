@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 
@@ -12,6 +11,7 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/discovery"
 	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 )
 
@@ -60,7 +60,7 @@ func securityLabel(status dependabot.SecurityStatus) string {
 
 // warnUnmatchedEcosystems flags --ecosystem and --exclude-ecosystem values that match none of the
 // discovered PRs, which usually means a typo; for an exclusion that means nothing was excluded.
-func warnUnmatchedEcosystems(writer io.Writer, prs []dependabot.PR, opts *commandOptions) error {
+func warnUnmatchedEcosystems(stderr printer, prs []dependabot.PR, opts *commandOptions) error {
 	if len(prs) == 0 {
 		return nil
 	}
@@ -86,8 +86,8 @@ func warnUnmatchedEcosystems(writer io.Writer, prs []dependabot.PR, opts *comman
 			if _, ok := found[dependabot.NormalizeEcosystem(value)]; ok {
 				continue
 			}
-			if _, err := fmt.Fprintf(writer, "Warning: --%s %q matches no open Dependabot PRs (ecosystems found: %s)\n", flag.name, sanitize(value), sanitize(strings.Join(names, ", "))); err != nil {
-				return fmt.Errorf("writing ecosystem warning: %w", err)
+			if err := stderr.status(status.Warning, "Warning: --%s %q matches no open Dependabot PRs (ecosystems found: %s)", flag.name, sanitize(value), strings.Join(names, ", ")); err != nil {
+				return err
 			}
 		}
 	}

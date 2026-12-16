@@ -59,6 +59,19 @@ func sleep(ctx context.Context, delay time.Duration) error {
 	}
 }
 
+// withTimeout returns ctx with a timeout, its cancel function, and a function that reports why it is
+// done: the error of ctx when that was cancelled, or else what timedOut returns. A cancellation ends
+// both contexts, so a wait must not take it for its own timeout.
+func withTimeout(ctx context.Context, timeout time.Duration, timedOut func() error) (context.Context, context.CancelFunc, func() error) {
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	return waitCtx, cancel, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return timedOut()
+	}
+}
+
 // waitStatus builds a progress status line, optionally appending elapsed time and a detail suffix.
 func waitStatus(base string, cfg Config, start time.Time, detail string) string {
 	status := base
@@ -115,8 +128,9 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 	start := time.Now()
 	r.progress.SetStatus(waitStatus(fmt.Sprintf("Waiting for CI on PR #%d", number), r.cfg, start, ""))
 
-	parentCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, r.cfg.CheckTimeout)
+	ctx, cancel, ended := withTimeout(ctx, r.cfg.CheckTimeout, func() error {
+		return &prError{number: number, err: ErrCheckTimeout}
+	})
 	defer cancel()
 
 	timer := time.NewTimer(0)
@@ -128,13 +142,10 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 	for {
 		detail, err := r.op.ViewPullRequest(ctx, r.repository, number)
 		if err != nil {
-			if parentErr := parentCtx.Err(); parentErr != nil {
-				return checkResult{}, parentErr
-			}
 			if ctx.Err() != nil {
-				return checkResult{}, fmt.Errorf("PR #%d: %w", number, ErrCheckTimeout)
+				return checkResult{}, ended()
 			}
-			return checkResult{}, fmt.Errorf("polling checks for PR #%d: %w", number, err)
+			return checkResult{}, &githubcli.OperationError{PR: number, Operation: "polling checks", Err: err}
 		}
 
 		if graceStart.IsZero() || detail.HeadRefOid != headSHA {
@@ -149,7 +160,7 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 		summary := "no checks reported yet"
 		if len(checks) == 0 {
 			if graceElapsed {
-				r.log.Info("no CI checks reported, proceeding", "number", number)
+				r.step(number, "no checks reported")
 				return checkResult{HeadSHA: detail.HeadRefOid}, nil
 			}
 		} else {
@@ -172,7 +183,7 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 					}
 					if !r.cfg.Admin {
 						result.Failed = []checkFailure{failure}
-						return result, fmt.Errorf("check %q failed for PR #%d: %w", failure.Name, number, ErrCheckFailed)
+						return result, &prError{number, fmt.Sprintf("check %q failed", failure.Name), ErrCheckFailed}
 					}
 
 					result.Failed = append(result.Failed, failure)
@@ -186,7 +197,7 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 
 			if allTerminal && (graceElapsed || !freshCommit) {
 				if len(result.Failed) == 0 {
-					r.log.Info("all checks passed", "number", number)
+					r.step(number, "checks passed")
 				}
 				return result, nil
 			}
@@ -198,10 +209,8 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 		resetTimer(timer, r.cfg.PollInterval)
 
 		select {
-		case <-parentCtx.Done():
-			return checkResult{}, parentCtx.Err()
 		case <-ctx.Done():
-			return checkResult{}, fmt.Errorf("PR #%d: %w", number, ErrCheckTimeout)
+			return checkResult{}, ended()
 		case <-timer.C:
 		}
 	}
@@ -214,47 +223,43 @@ func isManagedRun(run githubcli.WorkflowRun) bool {
 	return strings.EqualFold(run.Event, "dynamic")
 }
 
-// waitForPostMergeCI polls ListWorkflowRuns on the base branch until all runs for the merge commit
-// complete. GitHub-managed dynamic runs are ignored.
+// waitForPostMergeCI polls ListWorkflowRuns on the base branch until all runs for mergeSHA, the
+// merge commit of PR number, complete. GitHub-managed dynamic runs are ignored.
 //
 // Unless cfg.RequirePostMergeCI is set, a merge commit that starts no runs is not treated as a
 // failure: the wait ends with a warning after cfg.PostMergeGrace (or the timeout, if sooner),
 // since path filters can legitimately skip every workflow. Recent run history cannot establish
 // that the branch has no push-triggered workflows.
-func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA string) error {
+func (r runner) waitForPostMergeCI(ctx context.Context, number int, branch string, mergeSHA string) error {
 	start := time.Now()
 	r.progress.SetStatus(waitStatus(fmt.Sprintf("Waiting for post-merge CI on %s", branch), r.cfg, start, ""))
 
-	parentCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, r.cfg.PostMergeTimeout)
+	sawRun := false
+	noRunsStarted := func() error {
+		waited := time.Since(start).Round(time.Second)
+		r.log.Warn("no post-merge workflow runs started for merge commit; continuing", "number", number, "branch", branch, "merge", mergeSHA, "waited", waited)
+		r.progress.Warn(fmt.Sprintf("no post-merge workflow run started for #%d within %s; continuing", number, waited))
+		return nil
+	}
+	ctx, cancel, ended := withTimeout(ctx, r.cfg.PostMergeTimeout, func() error {
+		if !sawRun && !r.cfg.RequirePostMergeCI {
+			return noRunsStarted()
+		}
+		return &prError{number, "timed out on branch " + branch, ErrPostMergeTimeout}
+	})
 	defer cancel()
 
 	timer := time.NewTimer(0)
 	stopTimer(timer)
 	defer stopTimer(timer)
 
-	sawRun := false
-	noRunsStarted := func() error {
-		r.log.Warn("no post-merge workflow runs started for merge commit; continuing", "branch", branch, "merge", mergeSHA, "waited", time.Since(start).Round(time.Second))
-		return nil
-	}
-	timeout := func() error {
-		if !sawRun && !r.cfg.RequirePostMergeCI {
-			return noRunsStarted()
-		}
-		return fmt.Errorf("post-merge CI timeout for branch %s merge %s: %w", branch, mergeSHA, ErrPostMergeTimeout)
-	}
-
 	for {
 		runs, err := r.op.ListWorkflowRuns(ctx, r.repository, branch)
 		if err != nil {
-			if parentErr := parentCtx.Err(); parentErr != nil {
-				return parentErr
-			}
 			if ctx.Err() != nil {
-				return timeout()
+				return ended()
 			}
-			return fmt.Errorf("listing workflow runs for branch %s: %w", branch, err)
+			return err
 		}
 
 		var relevant []struct {
@@ -283,10 +288,8 @@ func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA 
 			r.log.Debug("no post-merge runs detected yet, waiting", "branch", branch)
 			resetTimer(timer, r.cfg.PollInterval)
 			select {
-			case <-parentCtx.Done():
-				return parentCtx.Err()
 			case <-ctx.Done():
-				return timeout()
+				return ended()
 			case <-timer.C:
 				continue
 			}
@@ -295,7 +298,7 @@ func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA 
 
 		for _, run := range relevant {
 			if run.status == "completed" && isTerminalFailureConclusion(run.conclusion) {
-				return fmt.Errorf("post-merge run %q failed on branch %s", run.name, branch)
+				return &prError{number, fmt.Sprintf("run %q failed on branch %s", run.name, branch), ErrPostMergeCIFailed}
 			}
 		}
 
@@ -308,7 +311,7 @@ func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA 
 		}
 
 		if allCompleted {
-			r.log.Info("post-merge CI passed", "branch", branch)
+			r.step(number, "post-merge CI passed")
 			return nil
 		}
 
@@ -328,10 +331,8 @@ func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA 
 		resetTimer(timer, r.cfg.PollInterval)
 
 		select {
-		case <-parentCtx.Done():
-			return parentCtx.Err()
 		case <-ctx.Done():
-			return timeout()
+			return ended()
 		case <-timer.C:
 		}
 	}
@@ -365,8 +366,9 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 	status := fmt.Sprintf("Waiting for Dependabot rebase on PR #%d", number)
 	r.progress.SetStatus(waitStatus(status, r.cfg, start, ""))
 
-	parentCtx := ctx
-	ctx, cancel := context.WithTimeout(ctx, r.cfg.CheckTimeout)
+	ctx, cancel, ended := withTimeout(ctx, r.cfg.CheckTimeout, func() error {
+		return &prError{number: number, err: ErrDependabotRebaseTimeout}
+	})
 	defer cancel()
 	// callCtx bounds the calls made while polling: more tightly than ctx until the acknowledgement.
 	callCtx, cancelCalls := context.WithTimeout(ctx, r.cfg.RebaseAcknowledgementGrace+acknowledgementCallAllowance)
@@ -376,16 +378,13 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 	stopTimer(timer)
 	defer stopTimer(timer)
 
-	// failed reports err from a call made while polling: the parent's cancellation, the timeout, or
-	// the call's own failure, described by what.
-	failed := func(err error, what string) error {
-		if parentErr := parentCtx.Err(); parentErr != nil {
-			return parentErr
-		}
+	// failed reports err from a call made while polling: why ctx is done, or the call's own failure,
+	// as the failure of operation.
+	failed := func(err error, operation string) error {
 		if ctx.Err() != nil {
-			return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseTimeout)
+			return ended()
 		}
-		return fmt.Errorf("%s on PR #%d: %w", what, number, err)
+		return &githubcli.OperationError{PR: number, Operation: operation, Err: err}
 	}
 
 	acknowledged := false
@@ -395,7 +394,7 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 			return failed(err, "polling branch status")
 		}
 		if comparison.BehindBy == 0 {
-			r.log.Info("branch up to date", "number", number)
+			r.step(number, "branch is up to date")
 			return nil
 		}
 
@@ -408,9 +407,9 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 			switch {
 			case acknowledged:
 				callCtx = ctx
-				r.log.Info("Dependabot acknowledged the Dependabot rebase request", "number", number)
+				r.step(number, "Dependabot rebase accepted")
 			case time.Since(start) >= r.cfg.RebaseAcknowledgementGrace:
-				return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseIgnored)
+				return &prError{number: number, err: ErrDependabotRebaseIgnored}
 			}
 		}
 
@@ -423,10 +422,8 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 		resetTimer(timer, delay)
 
 		select {
-		case <-parentCtx.Done():
-			return parentCtx.Err()
 		case <-ctx.Done():
-			return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseTimeout)
+			return ended()
 		case <-timer.C:
 		}
 	}

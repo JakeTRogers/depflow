@@ -1,9 +1,9 @@
 package cmd
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"runtime"
 	"slices"
@@ -42,35 +42,26 @@ var resumeExecuteFlags = []string{
 }
 
 // writeResumePlan saves the PRs a stopped run left, set-aside PRs first and then those not
-// attempted, as a plan file and prints how to continue from it.
-func writeResumePlan(cmd *cobra.Command, deps commandDeps, setAside, notAttempted []planner.PlannedPR, repository repo.Repository) error {
+// attempted, as a plan file and returns the hint that says how to continue from it.
+func writeResumePlan(cmd *cobra.Command, deps commandDeps, setAside, notAttempted []planner.PlannedPR, repository repo.Repository) (string, error) {
 	resume := slices.Concat(setAside, notAttempted)
 	file, err := os.CreateTemp(deps.resumeDir, "depflow-resume-*.txt")
 	if err != nil {
-		return fmt.Errorf("creating resume plan: %w", err)
+		return "", fmt.Errorf("creating resume plan: %w", err)
 	}
 	writeErr := planfile.Write(file, repository.String(), time.Now(), resume, nil)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return fmt.Errorf("saving resume plan %s: %w", file.Name(), err)
+		return "", fmt.Errorf("saving resume plan %s: %w", file.Name(), err)
 	}
 
-	note := ""
+	hint := resumeHint(cmd, file.Name(), cmp.Or(deps.resumeGOOS, runtime.GOOS))
 	switch {
 	case len(setAside) == 1:
-		note = fmt.Sprintf(" (#%d failed and is listed first; change it to skip to leave it out)", setAside[0].PR.Number)
+		hint += fmt.Sprintf("\n   #%d is listed first. To leave it out, change its line to skip.", setAside[0].PR.Number)
 	case len(setAside) > 1:
-		note = fmt.Sprintf(" (failed PRs %s are included; change their lines to skip to leave them out)", formatPRNumbers(prNumbers(setAside, func(item planner.PlannedPR) int { return item.PR.Number })))
+		hint += fmt.Sprintf("\n   %s are listed first. To leave one out, change its line to skip.", formatPRNumbers(plannedNumbers(setAside)))
 	}
-	goos := deps.resumeGOOS
-	if goos == "" {
-		goos = runtime.GOOS
-	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "\nResume plan for %d PR(s) written to %s%s.\n%s\n",
-		len(resume), file.Name(), note, resumeHint(cmd, file.Name(), goos))
-	if err != nil {
-		return fmt.Errorf("writing resume hint: %w", err)
-	}
-	return nil
+	return hint, nil
 }
 
 func resumeHint(cmd *cobra.Command, path, goos string) string {
@@ -122,12 +113,6 @@ func prNumbers[T any](values []T, number func(T) int) []int {
 	return numbers
 }
 
-func writeNotAttempted(w io.Writer, notAttempted []planner.PlannedPR) error {
-	if len(notAttempted) == 0 {
-		return nil
-	}
-	if _, err := fmt.Fprintf(w, "Not attempted: %s\n", formatPRNumbers(prNumbers(notAttempted, func(item planner.PlannedPR) int { return item.PR.Number }))); err != nil {
-		return fmt.Errorf("writing execution summary: %w", err)
-	}
-	return nil
+func plannedNumbers(planned []planner.PlannedPR) []int {
+	return prNumbers(planned, func(item planner.PlannedPR) int { return item.PR.Number })
 }

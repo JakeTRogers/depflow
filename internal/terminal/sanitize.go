@@ -1,50 +1,27 @@
-// Package terminal strips control bytes from untrusted strings before they reach a terminal.
+// Package terminal strips control characters from untrusted strings before they reach a terminal.
 package terminal
 
-import "strings"
+import (
+	"strings"
+	"unicode"
+)
 
-// Sanitize strips terminal control bytes (escape sequences, bell, etc.) from value, preserving
-// tab/newline/carriage-return. Use this on any GitHub-controlled string (PR titles, labels,
-// check names, workflow run names) before writing it to a terminal or live progress display.
+// Sanitize strips control characters from value, preserving tab/newline/carriage-return: U+0000 to
+// U+001F (escape, bell, etc.), U+007F, and U+0080 to U+009F, where some terminals take U+009B for
+// the start of an escape sequence. It replaces each byte that is not valid UTF-8 with U+FFFD, since
+// some terminals take a lone 0x9B byte for the same thing. Use this on any GitHub-controlled string
+// (PR titles, labels, check names, workflow run names) before writing it to a terminal or live
+// progress display.
 func Sanitize(value string) string {
-	if value == "" {
-		return ""
-	}
-
-	var builder strings.Builder
-	builder.Grow(len(value))
-
-	changed := false
-	for i := range len(value) {
-		if shouldStripControlByte(value[i]) {
-			changed = true
-			continue
+	// Map hands an invalid byte to the function as U+FFFD, and writes that in its place.
+	return strings.Map(func(char rune) rune {
+		switch {
+		case char == '\t', char == '\n', char == '\r':
+			return char
+		case unicode.IsControl(char):
+			return -1
+		default:
+			return char
 		}
-		builder.WriteByte(value[i])
-	}
-
-	if !changed {
-		return value
-	}
-
-	return builder.String()
-}
-
-func shouldStripControlByte(value byte) bool {
-	switch {
-	case value == '\t', value == '\n', value == '\r':
-		return false
-	case value <= 0x08:
-		return true
-	case value >= 0x0B && value <= 0x0C:
-		return true
-	case value >= 0x0E && value <= 0x1F:
-		return true
-	case value == 0x1B:
-		return true
-	case value == 0x7F:
-		return true
-	default:
-		return false
-	}
+	}, value)
 }

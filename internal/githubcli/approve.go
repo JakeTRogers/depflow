@@ -2,7 +2,6 @@ package githubcli
 
 import (
 	"context"
-	"fmt"
 	"strconv"
 
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
@@ -19,7 +18,7 @@ func (c *client) ApprovePullRequest(ctx context.Context, repository repo.Reposit
 	args = append(args, repository.RepoArgs()...)
 
 	if _, err := c.exec.Run(ctx, args...); err != nil {
-		return fmt.Errorf("approving pull request #%d: %w", number, err)
+		return &OperationError{PR: number, Operation: "approving the PR", Err: err}
 	}
 
 	return nil
