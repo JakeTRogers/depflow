@@ -1,3 +1,23 @@
+## v3.3.0 (2026-12-15)
+
+### Feature
+
+- **execute**: print each PR's result as it finishes
+- **execute**: print a run's steps with -v and its log with -vv
+- mark status lines with an emoji and a color
+
+### Fix
+
+- strip C1 control characters from GitHub text
+- **execute**: finish a run whose output is closed early
+- **execute**: redraw the progress bar from the start of the line
+- **execute**: don't take Ctrl+C for a timeout
+- **execute**: write log lines when stderr is not a terminal
+
+### Refactor
+
+- **githubcli**: tell what went wrong apart from the PR
+
 ## v3.2.1 (2026-12-12)
 
 ### Fix
