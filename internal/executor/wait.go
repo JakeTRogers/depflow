@@ -118,6 +118,13 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 	parentCtx := ctx
 	ctx, cancel := context.WithTimeout(ctx, r.cfg.CheckTimeout)
 	defer cancel()
+	// ended reports why ctx is done: the parent's cancellation, or else the timeout.
+	ended := func() error {
+		if parentErr := parentCtx.Err(); parentErr != nil {
+			return parentErr
+		}
+		return fmt.Errorf("PR #%d: %w", number, ErrCheckTimeout)
+	}
 
 	timer := time.NewTimer(0)
 	stopTimer(timer)
@@ -128,11 +135,8 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 	for {
 		detail, err := r.op.ViewPullRequest(ctx, r.repository, number)
 		if err != nil {
-			if parentErr := parentCtx.Err(); parentErr != nil {
-				return checkResult{}, parentErr
-			}
 			if ctx.Err() != nil {
-				return checkResult{}, fmt.Errorf("PR #%d: %w", number, ErrCheckTimeout)
+				return checkResult{}, ended()
 			}
 			return checkResult{}, fmt.Errorf("polling checks for PR #%d: %w", number, err)
 		}
@@ -200,10 +204,8 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 		resetTimer(timer, r.cfg.PollInterval)
 
 		select {
-		case <-parentCtx.Done():
-			return checkResult{}, parentCtx.Err()
 		case <-ctx.Done():
-			return checkResult{}, fmt.Errorf("PR #%d: %w", number, ErrCheckTimeout)
+			return checkResult{}, ended()
 		case <-timer.C:
 		}
 	}
@@ -242,7 +244,11 @@ func (r runner) waitForPostMergeCI(ctx context.Context, number int, branch strin
 		r.progress.Warn(fmt.Sprintf("no post-merge workflow run started for #%d within %s; continuing", number, waited))
 		return nil
 	}
-	timeout := func() error {
+	// ended reports why ctx is done: the parent's cancellation, or else the timeout.
+	ended := func() error {
+		if parentErr := parentCtx.Err(); parentErr != nil {
+			return parentErr
+		}
 		if !sawRun && !r.cfg.RequirePostMergeCI {
 			return noRunsStarted()
 		}
@@ -252,11 +258,8 @@ func (r runner) waitForPostMergeCI(ctx context.Context, number int, branch strin
 	for {
 		runs, err := r.op.ListWorkflowRuns(ctx, r.repository, branch)
 		if err != nil {
-			if parentErr := parentCtx.Err(); parentErr != nil {
-				return parentErr
-			}
 			if ctx.Err() != nil {
-				return timeout()
+				return ended()
 			}
 			return fmt.Errorf("listing workflow runs for branch %s: %w", branch, err)
 		}
@@ -287,10 +290,8 @@ func (r runner) waitForPostMergeCI(ctx context.Context, number int, branch strin
 			r.log.Debug("no post-merge runs detected yet, waiting", "branch", branch)
 			resetTimer(timer, r.cfg.PollInterval)
 			select {
-			case <-parentCtx.Done():
-				return parentCtx.Err()
 			case <-ctx.Done():
-				return timeout()
+				return ended()
 			case <-timer.C:
 				continue
 			}
@@ -333,10 +334,8 @@ func (r runner) waitForPostMergeCI(ctx context.Context, number int, branch strin
 		resetTimer(timer, r.cfg.PollInterval)
 
 		select {
-		case <-parentCtx.Done():
-			return parentCtx.Err()
 		case <-ctx.Done():
-			return timeout()
+			return ended()
 		case <-timer.C:
 		}
 	}
@@ -381,14 +380,18 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 	stopTimer(timer)
 	defer stopTimer(timer)
 
-	// failed reports err from a call made while polling: the parent's cancellation, the timeout, or
-	// the call's own failure, described by what.
-	failed := func(err error, what string) error {
+	// ended reports why ctx is done: the parent's cancellation, or else the timeout.
+	ended := func() error {
 		if parentErr := parentCtx.Err(); parentErr != nil {
 			return parentErr
 		}
+		return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseTimeout)
+	}
+	// failed reports err from a call made while polling: why ctx is done, or the call's own failure,
+	// described by what.
+	failed := func(err error, what string) error {
 		if ctx.Err() != nil {
-			return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseTimeout)
+			return ended()
 		}
 		return fmt.Errorf("%s on PR #%d: %w", what, number, err)
 	}
@@ -430,10 +433,8 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 		resetTimer(timer, delay)
 
 		select {
-		case <-parentCtx.Done():
-			return parentCtx.Err()
 		case <-ctx.Done():
-			return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseTimeout)
+			return ended()
 		case <-timer.C:
 		}
 	}

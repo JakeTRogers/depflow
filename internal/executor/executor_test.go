@@ -538,6 +538,73 @@ func TestRunPostMergeDelayHonorsContextCancellation(t *testing.T) {
 	})
 }
 
+// cancelOnPoll is a Progress that calls cancel when a wait, which reports status first as it starts
+// and then after each poll, has polled once.
+type cancelOnPoll struct {
+	nopProgress
+	status string
+	cancel func()
+	seen   int
+}
+
+func (c *cancelOnPoll) SetStatus(status string) {
+	if strings.HasPrefix(status, c.status) {
+		c.seen++
+		if c.seen == 2 {
+			c.cancel()
+		}
+	}
+}
+
+// TestRunCancelledDuringAWaitIsNotATimeout cancels a run in each of its waits, just before the wait
+// sleeps until its next poll. A cancellation also ends the context that carries the wait's timeout,
+// and which of the two a wait sees first is up to chance, so each case repeats.
+func TestRunCancelledDuringAWaitIsNotATimeout(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		status  string
+		pr      githubtest.PR
+		outcome Outcome
+		// after is when the wait polls for the first time, and so when the run ends.
+		after time.Duration
+	}{
+		{name: "Dependabot rebase", status: "Waiting for Dependabot rebase", pr: behindPR(1, acknowledgedOnly), outcome: OutcomeFailed},
+		{name: "checks", status: "Waiting for CI", pr: githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci"}}}, outcome: OutcomeFailed},
+		{name: "post-merge CI that has not started", status: "Waiting for post-merge CI", pr: githubtest.PR{Number: 1, BaseRefName: "idle"}, outcome: OutcomeMerged, after: 5 * time.Second},
+		{name: "post-merge CI", status: "Waiting for post-merge CI", pr: githubtest.PR{Number: 1, BaseRefName: "busy"}, outcome: OutcomeMerged, after: 5 * time.Second},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			for range 50 {
+				synctest.Test(t, func(t *testing.T) {
+					fake := newGitHub(test.pr, openPR(2))
+					fake.SetPostMergeCI("busy", githubtest.Run{Name: "CI"})
+					cfg := testConfig()
+					cfg.PostMergeGrace = time.Minute
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+
+					start := time.Now()
+					result, err := Run(ctx, fake, planOf(1, 2), testRepo, cfg, nil, &cancelOnPoll{status: test.status, cancel: cancel})
+					if !errors.Is(err, context.Canceled) || len(result.Processed) != 1 {
+						t.Fatalf("Run() error = %v after %d PRs, want it cancelled at #1", err, len(result.Processed))
+					}
+					if elapsed := time.Since(start); elapsed != test.after {
+						t.Fatalf("Run returned after %s, want %s", elapsed, test.after)
+					}
+					if got := result.Processed[0]; got.Outcome != test.outcome || (got.Error != nil && !errors.Is(got.Error, context.Canceled)) {
+						t.Fatalf("result of #1 = %s, %v; want %s", got.Outcome, got.Error, test.outcome)
+					}
+				})
+			}
+		})
+	}
+}
+
 func TestRunCancelledWhileConfirmingAMergeRecordsItMerged(t *testing.T) {
 	t.Parallel()
 
