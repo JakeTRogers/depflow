@@ -20,6 +20,11 @@ func defaultHost(deps commandDeps) string {
 	return repo.DefaultHost
 }
 
+// displayRepository names repository for output, with its host only when that isn't github.com.
+func displayRepository(repository repo.Repository) string {
+	return strings.TrimPrefix(repository.String(), repo.DefaultHost+"/")
+}
+
 // targetRepository returns the repository --repo names, or the zero Repository when --repo is
 // omitted and gh infers it.
 func targetRepository(deps commandDeps, opts *commandOptions) (repo.Repository, error) {

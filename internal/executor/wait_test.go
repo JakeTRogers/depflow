@@ -755,7 +755,7 @@ func TestWaitForDependabotRebaseStopsOnAFailedReactionsRead(t *testing.T) {
 		fake.Fail(githubtest.OpListReactions, 0, readErr)
 
 		err := waitOnDependabotRebase(t.Context(), fake, testConfig())
-		if !errors.Is(err, readErr) || err.Error() != "reading reactions to the Dependabot rebase request on PR #1: HTTP 502" {
+		if !errors.Is(err, readErr) || err.Error() != "PR #1: reading reactions to the Dependabot rebase request: HTTP 502" {
 			t.Fatalf("error = %v, want the failed read", err)
 		}
 	})
@@ -768,8 +768,8 @@ func TestWaitForDependabotRebaseCutsOffACallStalledBeforeTheAcknowledgement(t *t
 		op   githubtest.Op
 		want string
 	}{
-		{op: githubtest.OpCompare, want: "polling branch status on PR #1: context deadline exceeded"},
-		{op: githubtest.OpListReactions, want: "reading reactions to the Dependabot rebase request on PR #1: context deadline exceeded"},
+		{op: githubtest.OpCompare, want: "PR #1: polling branch status: context deadline exceeded"},
+		{op: githubtest.OpListReactions, want: "PR #1: reading reactions to the Dependabot rebase request: context deadline exceeded"},
 	}
 	for _, tc := range tests {
 		t.Run(string(tc.op), func(t *testing.T) {
@@ -926,7 +926,7 @@ func TestWaitForPostMergeCIDetectsLatePushRunWithoutPushHistory(t *testing.T) {
 				cfg := testConfig()
 				cfg.PostMergeGrace = time.Minute
 				err := testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), 1, "main", "abc123")
-				if err == nil || !strings.Contains(err.Error(), `post-merge run "CI" failed`) {
+				if !errors.Is(err, ErrPostMergeCIFailed) || !strings.Contains(err.Error(), `run "CI" failed`) {
 					t.Fatalf("error = %v, want late push failure", err)
 				}
 			})

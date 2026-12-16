@@ -94,9 +94,9 @@ func TestCommandsActOnTheClassificationDiscoveryReads(t *testing.T) {
 		},
 		{
 			name: "execute",
-			args: []string{"execute", "--dependency-type", "production", "--security-only"},
+			args: []string{"-v", "execute", "--dependency-type", "production", "--security-only"},
 			want: []string{
-				"Excluded by filters (2):\n",
+				"Excluded by filters: #21, #24\n",
 				"#21 build(deps-dev): bump ruff from 0.15.8 to 0.15.9 in the ci group — dependency type \"development\" not in --dependency-type allow-list\n",
 				"#24 Bump express from 4.18.1 to 4.18.2 — not a security update (--security-only)\n",
 			},

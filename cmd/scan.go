@@ -29,7 +29,7 @@ func newScanCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := warnUnmatchedEcosystems(deps, cmd.ErrOrStderr(), prs, opts); err != nil {
+			if err := warnUnmatchedEcosystems(deps.printer(cmd.ErrOrStderr()), prs, opts); err != nil {
 				return err
 			}
 

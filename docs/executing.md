@@ -41,6 +41,33 @@ depflow follows the workflow runs that the merge commit started on the base bran
 
 If no run starts within 2 minutes, for example because path filters skipped every workflow, depflow warns you and goes on. It waits those 2 minutes even if the branch has had no such runs lately, because that doesn't prove it has no workflows. With `--require-post-merge-ci`, no run is a failure instead.
 
+## What a run prints
+
+A run prints one line for each PR, as soon as it is done with it, and the totals at the end:
+
+```text
+🔄 Merging 5 Dependabot PRs in acme/storefront (merge method: merge)
+⚪ Excluded by filters: #198
+✅ #212 ci(actions): bump actions/checkout from 7.0.0 to 7.0.1
+✅ #208 chore(deps-dev): bump eslint from 9.39.1 to 9.39.2
+🔴 #215 fix(deps): bump zod from 4.1.12 to 4.1.13: check "test" failed
+
+📊 Summary: 2 merged, 1 failed (#215), 2 not attempted (#209, #203)
+📝 To continue, run: depflow execute --plan /tmp/depflow-resume-3203710875.txt
+   #215 is listed first. To leave it out, change its line to skip.
+🔴 Error: run stopped at PR #215
+```
+
+| Marker | What became of the PR |
+| --- | --- |
+| ✅ | It merged, and its post-merge CI passed if depflow waited for it |
+| ⚪ | It was closed or merged by someone else during the run |
+| 🔴 | It failed, or it merged but its post-merge CI failed. The line says why |
+
+In a terminal, each of these lines also has a color, which you can [turn off](README.md#color).
+
+The results, the excluded PRs, the summary and the command to continue go to stdout, so `depflow execute > run.txt` keeps them all. It also keeps what depflow says about a plan that has [changed since it was written](planning.md#when-you-run-a-plan-file), warnings included. The first line, all other warnings, errors and the [live progress](#progress-and-logs) go to stderr.
+
 ## When a PR fails
 
 depflow stops at the first failure and exits with an error code. PRs that were already merged stay merged. With `--skip-failed`, it sets aside a PR that fails for a reason of its own and goes on with the next:
@@ -57,13 +84,14 @@ A run that set any PR aside still exits with an error code.
 
 ### Continue where it stopped
 
-When a run stops early or sets PRs aside, the summary lists the PRs it didn't attempt. depflow also saves a **resume plan** in your system's temporary folder and prints the command that runs it:
+When a run stops early or sets PRs aside, the summary names the PRs it didn't attempt. depflow also saves a **resume plan** in your system's temporary folder and prints the command that runs it:
 
 ```text
-To continue, run: depflow execute --skip-failed --plan /tmp/depflow-resume-123456789.txt
+📝 To continue, run: depflow execute --skip-failed --plan /tmp/depflow-resume-123456789.txt
+   #215, #209 are listed first. To leave one out, change its line to skip.
 ```
 
-- The file holds every PR that failed without being merged and every PR that wasn't attempted, in their original order. To leave out a PR that failed, change its line to `skip`.
+- The file holds every PR that failed without being merged, and after those every PR that wasn't attempted, each group in its original order.
 - The command repeats the `--repo`, `--config`, verbosity, merge-method, `--admin`, `--skip-failed`, timing and CI flags you used, so the new run behaves the same.
 - On Windows the command is written for PowerShell, and elsewhere for POSIX shells.
 
@@ -75,16 +103,16 @@ GitHub doesn't say which checks are policy and which are tests, so `--admin` get
 
 ## Progress and logs
 
-In a terminal, two lines of live progress go to stderr, with everything else that a run prints above them. When stderr goes somewhere else, such as a file, a pipe or a CI job, depflow leaves out the live progress and writes the rest as it happens. The summary goes to stdout. `Ctrl+C` or `SIGTERM` ends the run promptly, even in the middle of a wait.
+In a terminal, two lines of live progress go to stderr, with everything else that a run prints above them. When stderr goes somewhere else, such as a file, a pipe or a CI job, depflow leaves out the live progress and writes the rest as it happens. `Ctrl+C` or `SIGTERM` ends the run promptly, even in the middle of a wait, and the summary still prints.
 
 Wherever depflow prints text from GitHub, such as the title of a PR or the name of a check, it strips terminal control characters first.
 
 | Flag | What it adds |
 | --- | --- |
 | `--show-checks` | What each wait is for: which checks or runs are pending or have failed, or how far a branch is behind |
-| `--show-timing` | How long the current wait has taken, and in the summary, how long each PR took |
-| `-v` | Each step of a PR: a Dependabot rebase requested and accepted, the checks passed, the merge and the post-merge CI (`-v` is short for `--verbose`) |
-| `-vv` | The debug log, with the time of every step and warning |
+| `--show-timing` | How long the current wait has taken, and after its title, how long each PR took: `✅ #208 <title> (43s)` |
+| `-v` | The details of the run: why each PR was excluded, where the merge method comes from, which methods the repository allows, and the order of the PRs. Then each step of a PR: a Dependabot rebase requested and accepted, the checks passed, the merge and the post-merge CI. In a dry run, the reason for each place in the order (`-v` is short for `--verbose`) |
+| `-vv` | The same details, and the debug log in place of the steps, with the time of every step and warning |
 
 ## Flags
 

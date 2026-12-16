@@ -455,7 +455,8 @@ func TestRunGivesDependabotOneGracePeriodToAcknowledgeARebaseRequest(t *testing.
 	}
 }
 
-func TestRunNamesThePROnceWhenADependabotRebaseFails(t *testing.T) {
+// TestPRErrorNamesThePROnceWhenADependabotRebaseFails checks the text that goes to the log.
+func TestPRErrorNamesThePROnceWhenADependabotRebaseFails(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -471,8 +472,8 @@ func TestRunNamesThePROnceWhenADependabotRebaseFails(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				result, err := Run(t.Context(), newGitHub(behindPR(1, tc.response)), planOf(1), testRepo, testConfig(), testLogger(), nopProgress{})
-				if err == nil || err.Error() != tc.want {
-					t.Fatalf("Run() error = %v, want %q", err, tc.want)
+				if err == nil {
+					t.Fatal("Run() error = nil, want PR #1 to fail")
 				}
 				if failed := result.Failed(); failed == nil || failed.Error.Error() != tc.want {
 					t.Fatalf("Failed() = %+v, want PR #1 failed with %q", failed, tc.want)
@@ -698,6 +699,8 @@ type spyProgress struct {
 	// steps holds each Step as "#NUMBER STEP".
 	steps    []string
 	warnings []string
+	// onFinished, when set, is called with each result handed over.
+	onFinished func(PRResult)
 }
 
 func (s *spyProgress) SetStatus(status string) {
@@ -723,6 +726,228 @@ func (s *spyProgress) Warn(warning string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.warnings = append(s.warnings, warning)
+}
+
+func (s *spyProgress) Finished(result PRResult) {
+	if s.onFinished != nil {
+		s.onFinished(result)
+	}
+}
+
+// TestRunHandsOverEachResultBeforeTheNextPRStarts sets PR #2 aside, finds #3 closed, and stops at
+// #4, whose approval is refused, before it reaches #5.
+func TestRunHandsOverEachResultBeforeTheNextPRStarts(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		fake := newGitHub(
+			openPR(1),
+			githubtest.PR{Number: 2, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}}},
+			githubtest.PR{Number: 3, State: "CLOSED"},
+			openPR(4),
+			openPR(5),
+		)
+		fake.Fail(githubtest.OpApprove, 4, errors.New("review not allowed"))
+		cfg := testConfig()
+		cfg.SkipFailed = true
+
+		var finished []string
+		spy := &spyProgress{onFinished: func(result PRResult) {
+			views := fake.Calls(githubtest.OpView)
+			finished = append(finished, fmt.Sprintf("#%d %s at %s, after %s", result.Item.PR.Number, result.Outcome, result.Duration, views[len(views)-1]))
+		}}
+		result, err := Run(t.Context(), fake, planOf(1, 2, 3, 4, 5), testRepo, cfg, nil, spy)
+		if err == nil {
+			t.Fatal("Run() error = nil, want the run to stop at #4")
+		}
+
+		// #1's post-merge CI is looked at after the 5s delay, and the others take no time at all.
+		want := []string{
+			"#1 merged at 5s, after view #1",
+			"#2 failed at 0s, after view #2",
+			"#3 closed during run at 0s, after view #3",
+			"#4 failed at 0s, after view #4",
+		}
+		if !slices.Equal(finished, want) {
+			t.Errorf("handed over\n%s\nwant\n%s", strings.Join(finished, "\n"), strings.Join(want, "\n"))
+		}
+		if len(result.Processed) != len(want) {
+			t.Errorf("processed = %+v, want the results handed over", result.Processed)
+		}
+	})
+}
+
+// TestReason pins what a result says of each way a PR, or its post-merge CI, can fail: which call
+// failed, if one did, but never the PR, which the result names already, nor the sentinel error when
+// the rest says it.
+func TestReason(t *testing.T) {
+	t.Parallel()
+
+	// failing makes op fail as it does in a githubcli.Client, whose errors say which call failed.
+	failing := func(op githubtest.Op) func(*githubtest.GitHub) {
+		return func(fake *githubtest.GitHub) {
+			fake.Fail(op, 0, &githubcli.OperationError{PR: 1, Operation: "asking GitHub", Err: errors.New("HTTP 502")})
+		}
+	}
+	// afterMerge applies change once PR #1 has merged, during the 5s before its post-merge CI is
+	// looked at.
+	afterMerge := func(change func(*githubtest.GitHub)) func(*githubtest.GitHub) {
+		return func(fake *githubtest.GitHub) { fake.After(time.Second, func() { change(fake) }) }
+	}
+	slow := githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "ci", Conclusion: "success", After: time.Millisecond}}}
+	conflicting := openPR(1)
+	conflicting.Mergeable = "CONFLICTING"
+	postMergeRun := func(run githubtest.Run) func(*githubtest.GitHub) {
+		return func(fake *githubtest.GitHub) { fake.SetPostMergeCI("main", run) }
+	}
+
+	tests := []struct {
+		name  string
+		pr    githubtest.PR
+		setup func(*githubtest.GitHub)
+		// cancelAfter cancels the run this long after it starts.
+		cancelAfter time.Duration
+		outcome     Outcome
+		want        string
+	}{
+		{name: "failed check", pr: githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "test", Conclusion: "failure"}}}, want: `check "test" failed`},
+		{name: "check timeout", pr: githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "test"}}}, want: "CI check timeout exceeded"},
+		{name: "Dependabot rebase ignored", pr: behindPR(1, githubtest.RebaseResponse{Ignored: true}), want: "Dependabot ignored the Dependabot rebase request"},
+		{name: "Dependabot rebase timeout", pr: behindPR(1, acknowledgedOnly), want: "Dependabot rebase timeout exceeded"},
+		{name: "Dependabot rebase request fails", pr: behindPR(1, githubtest.RebaseResponse{}), setup: failing(githubtest.OpComment), want: "asking GitHub: HTTP 502"},
+		{name: "reactions read fails", pr: behindPR(1, acknowledgedOnly), setup: failing(githubtest.OpListReactions), want: "reading reactions to the Dependabot rebase request: HTTP 502"},
+		{name: "reactions read hangs", pr: behindPR(1, acknowledgedOnly), setup: func(fake *githubtest.GitHub) { fake.Hang(githubtest.OpListReactions) }, want: "reading reactions to the Dependabot rebase request: GitHub took too long to answer"},
+		{name: "conflict", pr: conflicting, want: "merge conflict detected"},
+		{name: "new commit", pr: slow, setup: func(fake *githubtest.GitHub) {
+			fake.OnView(func(seen githubcli.PRDetail) {
+				if seen.StatusCheckRollup[0].Conclusion == "success" {
+					fake.Push(1, "sha-later", passing)
+				}
+			})
+		}, want: "checks passed for pr-1-head but head is now sha-later"},
+		{name: "fell behind", pr: slow, setup: func(fake *githubtest.GitHub) {
+			fake.After(time.Millisecond, func() { fake.AdvanceBase("main") })
+		}, want: "branch is 1 commit behind base just before merge"},
+		{name: "view fails", pr: openPR(1), setup: failing(githubtest.OpView), want: "asking GitHub: HTTP 502"},
+		{name: "checks read fails", pr: slow, setup: func(fake *githubtest.GitHub) {
+			fake.After(time.Millisecond, func() { failing(githubtest.OpView)(fake) })
+		}, want: "polling checks: HTTP 502"},
+		{name: "merge queue", pr: openPR(1), setup: func(fake *githubtest.GitHub) {
+			fake.Fail(githubtest.OpCheckMergeAllowed, 0, githubcli.ErrMergeQueueUnsupported)
+		}, want: "queue-managed merging is not supported by depflow (including --admin)"},
+		{name: "merge fails", pr: openPR(1), setup: failing(githubtest.OpMerge), want: "asking GitHub: HTTP 502"},
+		{name: "cancelled", pr: githubtest.PR{Number: 1, Checks: []githubtest.Check{{Name: "test"}}}, cancelAfter: 30 * time.Second, want: "interrupted"},
+
+		{name: "post-merge run fails", pr: openPR(1), setup: postMergeRun(githubtest.Run{Name: "CI", Conclusion: "failure"}), outcome: OutcomeMergedPostMergeCIFailed, want: `run "CI" failed on branch main`},
+		{name: "post-merge timeout", pr: openPR(1), setup: postMergeRun(githubtest.Run{Name: "CI"}), outcome: OutcomeMergedPostMergeCIFailed, want: "timed out on branch main"},
+		{name: "post-merge runs read fails", pr: openPR(1), setup: failing(githubtest.OpListRuns), outcome: OutcomeMergedPostMergeCIFailed, want: "asking GitHub: HTTP 502"},
+		{name: "confirming the merge fails", pr: openPR(1), setup: afterMerge(failing(githubtest.OpView)), outcome: OutcomeMergedPostMergeCIFailed, want: "confirming the merge: HTTP 502"},
+		{name: "cancelled after the merge", pr: openPR(1), setup: postMergeRun(githubtest.Run{Name: "CI"}), cancelAfter: 30 * time.Second, outcome: OutcomeMerged, want: ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				fake := newGitHub(test.pr, openPR(2))
+				if test.setup != nil {
+					test.setup(fake)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if test.cancelAfter != 0 {
+					defer time.AfterFunc(test.cancelAfter, cancel).Stop()
+				}
+				result, err := Run(ctx, fake, planOf(1, 2), testRepo, testConfig(), nil, nil)
+				if err == nil || len(result.Processed) != 1 {
+					t.Fatalf("Run() = %+v, %v; want it to stop at #1", result, err)
+				}
+				outcome := test.outcome
+				if outcome == "" {
+					outcome = OutcomeFailed
+				}
+				got := result.Processed[0]
+				if got.Outcome != outcome || got.Reason() != test.want {
+					t.Errorf("outcome %s, reason %q; want %s, %q", got.Outcome, got.Reason(), outcome, test.want)
+				}
+			})
+		})
+	}
+}
+
+// TestRunErrorSaysWhatEndedTheRun checks the text of Run's error, which leaves the reasons to the
+// results, and that the error still wraps what went wrong.
+func TestRunErrorSaysWhatEndedTheRun(t *testing.T) {
+	t.Parallel()
+
+	failingCheck := func(number int) githubtest.PR {
+		return githubtest.PR{Number: number, Checks: []githubtest.Check{{Name: "ci", Conclusion: "failure"}}}
+	}
+	refused := errors.New("review not allowed")
+	tests := []struct {
+		name       string
+		prs        []githubtest.PR
+		setup      func(*githubtest.GitHub)
+		skipFailed bool
+		cancel     time.Duration
+		want       string
+		wantIs     []error
+		wantIsNot  error
+	}{
+		{name: "failed check", prs: []githubtest.PR{openPR(1), failingCheck(2)}, want: "run stopped at PR #2", wantIs: []error{ErrExecutionFailed, ErrCheckFailed}},
+		{name: "failed call", prs: []githubtest.PR{openPR(1)}, setup: func(fake *githubtest.GitHub) { fake.Fail(githubtest.OpApprove, 1, refused) }, want: "run stopped at PR #1", wantIs: []error{refused}, wantIsNot: ErrExecutionFailed},
+		{name: "failed post-merge CI", prs: []githubtest.PR{openPR(1), openPR(2)}, setup: func(fake *githubtest.GitHub) {
+			fake.SetPostMergeCI("main", githubtest.Run{Name: "CI", Conclusion: "failure"})
+		}, want: "run stopped at PR #1", wantIs: []error{ErrExecutionFailed}},
+		{name: "one set aside", prs: []githubtest.PR{failingCheck(1), openPR(2)}, skipFailed: true, want: "1 PR set aside after failing: #1", wantIs: []error{ErrExecutionFailed}},
+		{name: "two set aside", prs: []githubtest.PR{failingCheck(1), openPR(2), failingCheck(3)}, skipFailed: true, want: "2 PRs set aside after failing: #1, #3", wantIs: []error{ErrExecutionFailed}},
+		{
+			name: "stopped after one was set aside", prs: []githubtest.PR{failingCheck(1), openPR(2)}, setup: func(fake *githubtest.GitHub) { fake.Fail(githubtest.OpApprove, 2, refused) }, skipFailed: true,
+			want: "run stopped at PR #2; 1 PR set aside after failing: #1", wantIs: []error{refused},
+		},
+		{name: "interrupted before the merge", prs: []githubtest.PR{{Number: 1, Checks: []githubtest.Check{{Name: "ci"}}}}, cancel: 30 * time.Second, want: "run interrupted", wantIs: []error{context.Canceled}, wantIsNot: ErrExecutionFailed},
+		{
+			name: "interrupted after the merge", prs: []githubtest.PR{openPR(1), openPR(2)}, setup: func(fake *githubtest.GitHub) { fake.SetPostMergeCI("main", githubtest.Run{Name: "CI"}) }, cancel: 30 * time.Second,
+			want: "run interrupted", wantIs: []error{context.Canceled}, wantIsNot: ErrExecutionFailed,
+		},
+		{name: "interrupted after one was set aside", prs: []githubtest.PR{failingCheck(1), {Number: 2, Checks: []githubtest.Check{{Name: "ci"}}}}, skipFailed: true, cancel: 30 * time.Second, want: "run interrupted", wantIs: []error{context.Canceled}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				fake := newGitHub(test.prs...)
+				if test.setup != nil {
+					test.setup(fake)
+				}
+				var numbers []int
+				for _, pr := range test.prs {
+					numbers = append(numbers, pr.Number)
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				if test.cancel != 0 {
+					defer time.AfterFunc(test.cancel, cancel).Stop()
+				}
+				cfg := testConfig()
+				cfg.SkipFailed = test.skipFailed
+
+				_, err := Run(ctx, fake, planOf(numbers...), testRepo, cfg, nil, nil)
+				if err == nil || err.Error() != test.want {
+					t.Fatalf("Run() error = %v, want %q", err, test.want)
+				}
+				for _, want := range test.wantIs {
+					if !errors.Is(err, want) {
+						t.Errorf("errors.Is(err, %v) = false, want true", want)
+					}
+				}
+				if test.wantIsNot != nil && errors.Is(err, test.wantIsNot) {
+					t.Errorf("errors.Is(err, %v) = true, want false", test.wantIsNot)
+				}
+			})
+		})
+	}
 }
 
 // TestRunReportsEachStep takes PR #1 through every step, and PR #2, the last one, through what it
@@ -996,7 +1221,7 @@ func TestRunSkipFailedSetsAsidePRLocalFailures(t *testing.T) {
 		cfg.SkipFailed = true
 
 		result, err := Run(t.Context(), fake, planOf(1, 2, 3, 4, 5), testRepo, cfg, nil, nil)
-		if !errors.Is(err, ErrExecutionFailed) || !strings.Contains(err.Error(), "4 PR(s) set aside after failing: #1, #3, #4, #5") {
+		if !errors.Is(err, ErrExecutionFailed) || !strings.Contains(err.Error(), "4 PRs set aside after failing: #1, #3, #4, #5") {
 			t.Fatalf("error = %v, want set-aside summary", err)
 		}
 		if merges := fmt.Sprint(fake.Calls(githubtest.OpMerge)); merges != "[merge #2]" {

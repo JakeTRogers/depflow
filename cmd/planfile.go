@@ -47,10 +47,10 @@ func rejectFilterFlagsWithPlanFile(cmd *cobra.Command) error {
 }
 
 // writePlanFileNotices reports what changed since the plan file behind res was written.
-func writePlanFileNotices(deps commandDeps, w io.Writer, res planfile.Resolution, reportUnlisted bool) error {
+func writePlanFileNotices(out printer, res planfile.Resolution, reportUnlisted bool) error {
 	var lines []string
 	add := func(marker status.Marker, format string, args ...any) {
-		lines = append(lines, deps.statusLine(w, marker, format, args...)+"\n")
+		lines = append(lines, out.statusLine(marker, format, args...))
 	}
 	if len(res.NotProcessed) > 0 {
 		add(status.Warning, "Not processed (not an open Dependabot PR): %s", formatPRNumbers(res.NotProcessed))
@@ -64,11 +64,10 @@ func writePlanFileNotices(deps commandDeps, w io.Writer, res planfile.Resolution
 	if reportUnlisted && res.Unlisted > 0 {
 		add(status.LeftOut, "Left alone: %d open Dependabot PR(s) not listed in the plan file", res.Unlisted)
 	}
-
-	if _, err := io.WriteString(w, strings.Join(lines, "")); err != nil {
-		return fmt.Errorf("writing plan file notices: %w", err)
+	if len(lines) == 0 {
+		return nil
 	}
-	return nil
+	return out.line(strings.Join(lines, "\n"))
 }
 
 func formatPRNumbers(numbers []int) string {
@@ -138,7 +137,7 @@ func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, 
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
-	if err := warnUnmatchedEcosystems(deps, cmd.ErrOrStderr(), prs, opts); err != nil {
+	if err := warnUnmatchedEcosystems(deps.printer(cmd.ErrOrStderr()), prs, opts); err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
 	if len(prs) == 0 {

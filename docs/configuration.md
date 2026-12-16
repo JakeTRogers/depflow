@@ -33,7 +33,7 @@ An empty or misspelled value is an error, not a reason to try the next in line. 
 
 ## What depflow checks
 
-Before it changes the first PR, `execute` prints the merge method and where it came from (on stderr). Then it asks GitHub, for every PR in the plan, whether the repository allows that method and whether the base branch uses a [merge queue](#merge-queues). It asks again before it updates each PR and just before it approves it.
+Before it changes the first PR, `execute` asks GitHub, for every PR in the plan, whether the repository allows the merge method and whether the base branch uses a [merge queue](#merge-queues). Only then does it print the method, in [its first line](executing.md#what-a-run-prints). `-v` adds where the method came from and which ones the repository allows. A dry run always prints where it came from. depflow asks again before it updates each PR and just before it approves it.
 
 - **Method not allowed.** depflow stops, lists the methods that are allowed, and suggests a `--merge-method` to rerun with. It never switches by itself, even when only one method is allowed, and never turns to an admin merge to get around the rule. Keep your filters or `--plan` when you rerun.
 - **No answer from GitHub.** depflow stops before changing anything.

@@ -34,6 +34,10 @@ Add `--help` to any command to list its flags.
 
 The filter flags that `scan`, `plan` and `execute` share are listed in [Filtering](filtering.md#filters).
 
+## Color
+
+Every command starts the lines that matter most, such as a result, a warning or an error, with an emoji. In a terminal it prints them in color too. To turn color off, set the environment variable `NO_COLOR` to any value that isn't empty, or `TERM` to `dumb`. The emoji stay either way.
+
 ## Examples
 
 ```bash

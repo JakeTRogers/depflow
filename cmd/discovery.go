@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 
@@ -61,7 +60,7 @@ func securityLabel(status dependabot.SecurityStatus) string {
 
 // warnUnmatchedEcosystems flags --ecosystem and --exclude-ecosystem values that match none of the
 // discovered PRs, which usually means a typo; for an exclusion that means nothing was excluded.
-func warnUnmatchedEcosystems(deps commandDeps, writer io.Writer, prs []dependabot.PR, opts *commandOptions) error {
+func warnUnmatchedEcosystems(stderr printer, prs []dependabot.PR, opts *commandOptions) error {
 	if len(prs) == 0 {
 		return nil
 	}
@@ -87,7 +86,7 @@ func warnUnmatchedEcosystems(deps commandDeps, writer io.Writer, prs []dependabo
 			if _, ok := found[dependabot.NormalizeEcosystem(value)]; ok {
 				continue
 			}
-			if err := deps.printStatus(writer, status.Warning, "Warning: --%s %q matches no open Dependabot PRs (ecosystems found: %s)", flag.name, sanitize(value), strings.Join(names, ", ")); err != nil {
+			if err := stderr.status(status.Warning, "Warning: --%s %q matches no open Dependabot PRs (ecosystems found: %s)", flag.name, sanitize(value), strings.Join(names, ", ")); err != nil {
 				return err
 			}
 		}

@@ -1,9 +1,12 @@
 package executor
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"time"
 
+	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
 	"github.com/JakeTRogers/depflow/v3/internal/planner"
 )
 
@@ -29,6 +32,22 @@ type PRResult struct {
 	Outcome  Outcome
 	Error    error
 	Duration time.Duration
+}
+
+// Reason says why the PR failed, or its post-merge CI did, and is empty when neither did. Where a
+// GitHub call failed, it says which. It is for a line that names the PR already, so it doesn't,
+// unless gh itself did.
+func (r PRResult) Reason() string {
+	if r.Error == nil {
+		return ""
+	}
+	if errors.Is(r.Error, context.Canceled) {
+		return "interrupted"
+	}
+	if failure, ok := errors.AsType[*prError](r.Error); ok {
+		return failure.reason()
+	}
+	return githubcli.Reason(r.Error)
 }
 
 // Result is the overall execution outcome.
@@ -58,6 +77,11 @@ func (r *Result) FailedPRs() []PRResult {
 // MergedPostMergeCIFailed returns the PRs that merged but whose post-merge CI then failed.
 func (r *Result) MergedPostMergeCIFailed() []PRResult {
 	return r.with(OutcomeMergedPostMergeCIFailed)
+}
+
+// ClosedDuringRun returns the PRs that were no longer open when the run reached them.
+func (r *Result) ClosedDuringRun() []PRResult {
+	return r.with(OutcomeClosedDuringRun)
 }
 
 func (r *Result) with(outcomes ...Outcome) []PRResult {

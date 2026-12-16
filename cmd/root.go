@@ -11,6 +11,7 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/discovery"
 	"github.com/JakeTRogers/depflow/v3/internal/executor"
 	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
+	"github.com/JakeTRogers/depflow/v3/internal/progress"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
 	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
@@ -51,6 +52,11 @@ type commandOptions struct {
 	dependencyTypes     []string
 	skipGrouped         bool
 	securityOnly        bool
+}
+
+// verbose reports whether to print the details that -v adds, which the debug log goes with too.
+func (o *commandOptions) verbose() bool {
+	return progress.FromCount(o.verbosity) >= progress.Verbose
 }
 
 const defaultPullRequestLimit = 100
@@ -109,7 +115,7 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 func Execute() {
 	deps := defaultDeps()
 	if err := execute(deps); err != nil {
-		reportError(deps, os.Stderr, err)
+		reportError(deps.printer(os.Stderr), err)
 		os.Exit(1)
 	}
 }

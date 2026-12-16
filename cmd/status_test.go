@@ -165,7 +165,8 @@ func TestReportError(t *testing.T) {
 			t.Parallel()
 
 			var stderr bytes.Buffer
-			reportError(commandDeps{isTerminal: func(io.Writer) bool { return test.terminal }}, &stderr, test.err)
+			deps := commandDeps{isTerminal: func(io.Writer) bool { return test.terminal }}
+			reportError(deps.printer(&stderr), test.err)
 			if stderr.String() != test.want {
 				t.Fatalf("reportError() wrote %q, want %q", stderr.String(), test.want)
 			}

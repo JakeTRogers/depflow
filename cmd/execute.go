@@ -3,7 +3,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/JakeTRogers/depflow/v3/internal/config"
@@ -33,6 +32,12 @@ type executeOptions struct {
 	showTiming       bool
 	edit             bool
 	planPath         string
+}
+
+// usesPlanFile reports whether the order of the run comes from a plan file, the one --edit writes
+// included.
+func (o *executeOptions) usesPlanFile() bool {
+	return o.edit || o.planPath != ""
 }
 
 const minPollInterval = 5 * time.Second
@@ -105,38 +110,21 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := warnUnmatchedEcosystems(deps, cmd.ErrOrStderr(), prs, opts); err != nil {
+			if err := warnUnmatchedEcosystems(deps.printer(cmd.ErrOrStderr()), prs, opts); err != nil {
 				return err
 			}
 
 			selected := selection.Select(prs, criteria)
-			plan, excluded := selected.Plan, selected.Excluded
-			if len(excluded) > 0 {
-				if err := writeExcludedPRs(cmd.OutOrStdout(), excludedPRsHeading, excluded); err != nil {
-					return err
-				}
+			if len(selected.Plan.Items) > 0 {
+				return runPlan(cmd, deps, opts, execOpts, selected, repository)
 			}
-			if err := writeLimitNotice(deps, cmd.OutOrStdout(), len(selected.Deferred), opts.limit); err != nil {
+			if err := writeExcludedAndDeferred(deps.printer(cmd.OutOrStdout()), selected, opts.limit, opts.verbose()); err != nil {
 				return err
 			}
-
-			if len(plan.Items) == 0 {
-				if len(excluded) > 0 {
-					if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
-						return fmt.Errorf("writing execute output spacing: %w", err)
-					}
-					return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noEligiblePRsMessage)
-				}
-				return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noOpenDependabotPRsMessage)
+			if len(selected.Excluded) > 0 {
+				return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noEligiblePRsMessage)
 			}
-
-			if len(excluded) > 0 || len(selected.Deferred) > 0 {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
-					return fmt.Errorf("writing execute output spacing: %w", err)
-				}
-			}
-
-			return runPlan(cmd, deps, opts, execOpts, plan, repository)
+			return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noOpenDependabotPRsMessage)
 		},
 	}
 
@@ -164,44 +152,48 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 // runResolvedPlanFile reports what changed since a plan file was written, then dry-runs or
 // executes it in file order.
 func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, res planfile.Resolution, repository repo.Repository, reportUnlisted bool) error {
-	out := cmd.OutOrStdout()
-	if err := writePlanFileNotices(deps, out, res, reportUnlisted); err != nil {
+	out := deps.printer(cmd.OutOrStdout())
+	if err := writePlanFileNotices(out, res, reportUnlisted); err != nil {
 		return err
 	}
 
 	if res.Picked == 0 {
-		return deps.printStatus(out, status.LeftOut, noPickLinesMessage)
+		return out.status(status.LeftOut, noPickLinesMessage)
 	}
 	if len(res.Plan.Items) == 0 {
-		return deps.printStatus(out, status.LeftOut, noOpenPickedPRsMessage)
+		return out.status(status.LeftOut, noOpenPickedPRsMessage)
 	}
 
-	// Bucket reasons describe the planner's ordering, which the file overrides, so list only
-	// the file order.
-	if execOpts.dryRun {
-		if err := printPlanOrder(out, fmt.Sprintf(dryRunHeaderFormat, len(res.Plan.Items)), res.Plan); err != nil {
-			return err
-		}
-		_, _, err := prepareMerge(cmd, deps, execOpts, res.Plan, repository)
-		return err
-	}
-	if err := printPlanOrder(out, fmt.Sprintf("Processing %d PR(s) in this order:\n", len(res.Plan.Items)), res.Plan); err != nil {
-		return err
-	}
-
-	return runPlan(cmd, deps, opts, execOpts, res.Plan, repository)
+	return runPlan(cmd, deps, opts, execOpts, selection.Result{Plan: res.Plan}, repository)
 }
 
-// runPlan dry-runs or executes plan against target. A zero target, which discovery could not name,
-// is resolved through gh only once there is a plan to run.
-func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, plan planner.Plan, target repo.Repository) error {
+// runPlan dry-runs or executes the plan in selected against target, and says which PRs selected
+// left out of it. A zero target, which discovery could not name, is resolved through gh only once
+// there is a plan to run.
+func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, selected selection.Result, target repo.Repository) error {
+	out, plan := deps.printer(cmd.OutOrStdout()), selected.Plan
 	if execOpts.dryRun {
-		if err := printDryRun(cmd.OutOrStdout(), plan); err != nil {
+		if err := writeExcludedAndDeferred(out, selected, opts.limit, opts.verbose()); err != nil {
+			return err
+		}
+		// A reason describes the planner's order, which a plan file overrides.
+		if err := writeDryRun(out, plan, opts.verbose() && !execOpts.usesPlanFile()); err != nil {
+			return err
+		}
+		_, _, err := prepareMerge(cmd, deps, opts, execOpts, plan, target)
+		return err
+	}
+
+	method, repository, err := prepareMerge(cmd, deps, opts, execOpts, plan, target)
+	if err != nil {
+		return err
+	}
+	if opts.verbose() {
+		if err := writeOrder(out, plan); err != nil {
 			return err
 		}
 	}
-	method, repository, err := prepareMerge(cmd, deps, execOpts, plan, target)
-	if err != nil || execOpts.dryRun {
+	if err := writeExcludedAndDeferred(out, selected, opts.limit, opts.verbose()); err != nil {
 		return err
 	}
 
@@ -221,23 +213,26 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 		SkipFailed:                 execOpts.skipFailed,
 	}
 
+	tracker := progress.NewTracker(cmd.ErrOrStderr(), len(plan.Items))
 	report := &runReport{
-		Tracker:   progress.NewTracker(cmd.ErrOrStderr(), len(plan.Items)),
-		deps:      deps,
-		verbosity: progress.FromCount(opts.verbosity),
-		stderr:    cmd.ErrOrStderr(),
+		Tracker:    tracker,
+		verbosity:  progress.FromCount(opts.verbosity),
+		showTiming: execOpts.showTiming,
+		stdout:     out.above(tracker),
+		stderr:     deps.printer(cmd.ErrOrStderr()).above(tracker),
 	}
-	log := progress.NewLogger(report.Above(report.stderr), report.verbosity)
+	log := progress.NewLogger(report.stderr.w, report.verbosity)
 
 	result, err := executor.Run(cmd.Context(), deps.operator, plan, repository, cfg, log, report)
 
 	report.Stop()
 	setAside, notAttempted := result.Remaining(plan)
-	if printErr := printResult(cmd.OutOrStdout(), result, notAttempted, execOpts.showTiming); printErr != nil {
-		if err != nil {
-			return errors.Join(err, printErr)
-		}
-		return printErr
+	writeErr := writeSummary(out, result, notAttempted)
+	if report.err != nil {
+		writeErr = report.err
+	}
+	if writeErr != nil {
+		return errors.Join(err, writeErr)
 	}
 	if err != nil && len(setAside)+len(notAttempted) > 0 && deps.resumeDir != "" {
 		if resumeErr := writeResumePlan(cmd, deps, setAside, notAttempted, repository); resumeErr != nil {
@@ -277,81 +272,33 @@ func validateExecuteOptions(opts *executeOptions) error {
 	return nil
 }
 
-const dryRunHeaderFormat = "Dry run: %d PR(s) would be processed in this order:\n\n"
-
-func printDryRun(w io.Writer, plan planner.Plan) error {
-	if _, err := fmt.Fprintf(w, dryRunHeaderFormat, len(plan.Items)); err != nil {
-		return fmt.Errorf("writing dry run header: %w", err)
+// writeDryRun prints the order a run would process plan in and, when reasons is set, why each PR has
+// its place.
+func writeDryRun(out printer, plan planner.Plan, reasons bool) error {
+	if err := out.status(status.DryRun, "Dry run: %s would be processed in this order:", count(len(plan.Items), "PR")); err != nil {
+		return err
 	}
 	for i, item := range plan.Items {
-		if _, err := fmt.Fprintf(w, "%d. #%d [%s] %s\n", i+1, item.PR.Number, item.Bucket, sanitize(item.PR.Title)); err != nil {
-			return fmt.Errorf("writing dry run item: %w", err)
+		line := orderLine(i, item)
+		if reasons {
+			line += "\n   reason: " + sanitize(oneLine(item.Reason))
 		}
-		if _, err := fmt.Fprintf(w, "   reason: %s\n", sanitize(item.Reason)); err != nil {
-			return fmt.Errorf("writing dry run reason: %w", err)
+		if err := out.line(line); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func printPlanOrder(w io.Writer, header string, plan planner.Plan) error {
-	if _, err := io.WriteString(w, header); err != nil {
-		return fmt.Errorf("writing plan order header: %w", err)
+// writeOrder prints the order a run processes plan in, as a detail of the run.
+func writeOrder(out printer, plan planner.Plan) error {
+	if err := out.line(detail("Order:")); err != nil {
+		return err
 	}
 	for i, item := range plan.Items {
-		if _, err := fmt.Fprintf(w, "%d. #%d [%s] %s\n", i+1, item.PR.Number, item.Bucket, sanitize(item.PR.Title)); err != nil {
-			return fmt.Errorf("writing plan order item: %w", err)
+		if err := out.line(detail("%s", orderLine(i, item))); err != nil {
+			return err
 		}
 	}
 	return nil
-}
-
-func printResult(w io.Writer, result *executor.Result, notAttempted []planner.PlannedPR, showTiming bool) error {
-	if result == nil {
-		return nil
-	}
-
-	if _, err := fmt.Fprintln(w); err != nil {
-		return fmt.Errorf("writing execution summary spacing: %w", err)
-	}
-	if _, err := fmt.Fprintln(w, "Execution Summary"); err != nil {
-		return fmt.Errorf("writing execution summary heading: %w", err)
-	}
-	if _, err := fmt.Fprintln(w, "================="); err != nil {
-		return fmt.Errorf("writing execution summary divider: %w", err)
-	}
-
-	for _, pr := range result.Processed {
-		line := fmt.Sprintf("#%d %s — %s", pr.Item.PR.Number, sanitize(pr.Item.PR.Title), pr.Outcome)
-		if showTiming {
-			line += fmt.Sprintf(" (%s)", pr.Duration.Round(time.Second))
-		}
-		if pr.Error != nil {
-			line += fmt.Sprintf(" (%s)", sanitizeError(pr.Error))
-		}
-		if _, err := fmt.Fprintln(w, line); err != nil {
-			return fmt.Errorf("writing execution summary item: %w", err)
-		}
-	}
-
-	merged := result.Merged()
-	failed := result.FailedPRs()
-	if _, err := fmt.Fprintf(w, "\nMerged: %d", len(merged)); err != nil {
-		return fmt.Errorf("writing execution summary totals: %w", err)
-	}
-	if len(failed) > 0 {
-		if _, err := fmt.Fprintf(w, "  Failed: %s", formatPRNumbers(prNumbers(failed, func(pr executor.PRResult) int { return pr.Item.PR.Number }))); err != nil {
-			return fmt.Errorf("writing execution summary failed item: %w", err)
-		}
-	}
-	if _, err := fmt.Fprintln(w); err != nil {
-		return fmt.Errorf("writing execution summary trailing newline: %w", err)
-	}
-	if ciFailed := result.MergedPostMergeCIFailed(); len(ciFailed) > 0 {
-		if _, err := fmt.Fprintf(w, "Merged, post-merge CI failed: %s\n", formatPRNumbers(prNumbers(ciFailed, func(pr executor.PRResult) int { return pr.Item.PR.Number }))); err != nil {
-			return fmt.Errorf("writing execution summary post-merge CI failures: %w", err)
-		}
-	}
-
-	return writeNotAttempted(w, notAttempted)
 }

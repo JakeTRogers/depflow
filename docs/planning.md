@@ -111,9 +111,9 @@ If the editor exits with an error, nothing runs. If depflow can't read what you 
 
 Before it changes anything, depflow compares the file with the Dependabot PRs that are open now:
 
-- **No longer open, or not from Dependabot:** the PR is listed under `Not processed` and left alone. An old or hand-edited file can never merge anything but an open Dependabot PR.
+- **No longer open, or not from Dependabot:** depflow prints it as `Not processed` and leaves it alone. An old or hand-edited file can never merge anything but an open Dependabot PR.
 - **Now in another bucket:** depflow warns you and goes ahead. Files from before the `infra-sensitive` bucket was removed still run, with this warning.
-- **Now in `major`,** for example because Dependabot moved the PR to a new major version: the PR is listed under `Not processed` and left alone. To merge it anyway, change its bucket in the file to `[major]`.
+- **Now in `major`,** for example because Dependabot moved the PR to a new major version: depflow prints it as `Not processed` and leaves it alone. To merge it anyway, change its bucket in the file to `[major]`.
 - **No bucket on the line:** the PR isn't checked for changes.
 - **Not in the file:** for a saved plan, depflow says how many open Dependabot PRs the file doesn't mention, and leaves them alone.
 

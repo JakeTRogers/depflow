@@ -5,19 +5,47 @@ import (
 	"io"
 	"strings"
 
+	"github.com/JakeTRogers/depflow/v3/internal/progress"
 	"github.com/JakeTRogers/depflow/v3/internal/status"
 )
 
-// printStatus writes a status line to w.
-func (deps commandDeps) printStatus(w io.Writer, marker status.Marker, format string, args ...any) error {
-	return printLine(w, deps.statusLine(w, marker, format, args...))
+// printer prints to one of a command's output streams.
+type printer struct {
+	w io.Writer
+	// colored reports whether status lines are in color.
+	colored bool
 }
 
-// statusLine returns the text that format and args make as a status line for stream: after marker
-// and, where stream shows color, in marker's color. It sanitizes the text itself, since it has to
-// happen before the escape sequences of the color go in.
-func (deps commandDeps) statusLine(stream io.Writer, marker status.Marker, format string, args ...any) string {
-	return marker.Line(sanitize(fmt.Sprintf(format, args...)), deps.showsColor(stream))
+// printer returns the printer for stream, one of the command's output streams.
+func (deps commandDeps) printer(stream io.Writer) printer {
+	return printer{w: stream, colored: deps.showsColor(stream)}
+}
+
+// line prints text on a line of its own.
+func (p printer) line(text string) error {
+	return printLine(p.w, text)
+}
+
+// status prints the text that format and args make as a status line.
+func (p printer) status(marker status.Marker, format string, args ...any) error {
+	return p.line(p.statusLine(marker, format, args...))
+}
+
+// statusLine returns the text that format and args make as a status line. It sanitizes the text
+// itself, since that has to happen before the escape sequences of the color go in.
+func (p printer) statusLine(marker status.Marker, format string, args ...any) string {
+	return marker.Line(sanitize(fmt.Sprintf(format, args...)), p.colored)
+}
+
+// above returns p printing above the progress bar that tracker draws, which it would otherwise break.
+func (p printer) above(tracker progress.Tracker) printer {
+	p.w = tracker.Above(p.w)
+	return p
+}
+
+// printStatus prints a single status line to stream.
+func (deps commandDeps) printStatus(stream io.Writer, marker status.Marker, format string, args ...any) error {
+	return deps.printer(stream).status(marker, format, args...)
 }
 
 // showsColor reports whether status lines on stream are in color: when stream is a terminal, unless
@@ -36,8 +64,8 @@ func (deps commandDeps) env(name string) string {
 }
 
 // reportError prints the error that ended a command.
-func reportError(deps commandDeps, w io.Writer, err error) {
+func reportError(stderr printer, err error) {
 	// The process exits next either way, so a failed write is not reported. Cobra ends its
 	// suggestions for a mistyped command with a line break.
-	_ = deps.printStatus(w, status.Failed, "Error: %s", strings.TrimRight(err.Error(), "\r\n"))
+	_ = stderr.status(status.Failed, "Error: %s", strings.TrimRight(err.Error(), "\r\n"))
 }

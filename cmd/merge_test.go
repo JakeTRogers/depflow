@@ -53,7 +53,7 @@ func TestExecuteMergePreferences(t *testing.T) {
 				t.Run(mode, func(t *testing.T) {
 					lister := &fakeLister{pullRequests: []githubcli.PullRequest{dependabotPullRequest(42, "Bump foo from 1.0.0 to 1.0.1", "dependabot/go_modules/foo-1.0.1", false)}}
 					operator := fakeGitHub(lister)
-					args := []string{"--config", path, "--repo", "git.example.com/acme/tool", "execute"}
+					args := []string{"-v", "--config", path, "--repo", "git.example.com/acme/tool", "execute"}
 					if test.override != "" {
 						args = append(args, "--merge-method", test.override)
 					}
@@ -66,6 +66,9 @@ func TestExecuteMergePreferences(t *testing.T) {
 					run := runWithDeps(t, commandDeps{lister: lister, operator: operator, editor: &fakeEditor{}}, "", args...)
 					if run.err != nil {
 						t.Fatal(run.err)
+					}
+					if opening := "🔄 Merging 1 Dependabot PR in git.example.com/acme/tool (merge method: " + test.want + ")\n"; !strings.HasPrefix(run.stderr, opening) {
+						t.Errorf("stderr = %s, want it to start with %s", run.stderr, opening)
 					}
 					merges := operator.Calls(githubtest.OpMerge)
 					if len(merges) != 1 || merges[0].Method.String() != test.want || !strings.Contains(run.stderr, test.source) {
@@ -194,6 +197,8 @@ func TestMergePreflightContinuesAfterUnverifiedDryRunPolicy(t *testing.T) {
 	}
 }
 
+// TestMergePreflightOutput pins what the merge preflight prints with -v, and that the default
+// leaves out the details, which are the indented lines.
 func TestMergePreflightOutput(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "config.yaml")
@@ -203,8 +208,9 @@ func TestMergePreflightOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	const (
-		method   = "Merge method: merge (global preference)\n"
-		enabled  = "Repository-enabled methods: merge, squash, rebase (branch rules still apply)\n"
+		method   = "🔵 Merge method: merge (global preference)\n"
+		source   = "  Merge method: merge (global preference)\n"
+		enabled  = "  Repository-enabled methods: merge, squash, rebase (branch rules still apply)\n"
 		modified = "; no pull requests were modified"
 	)
 	ownerRepo := repo.MustParse("owner/repo", repo.DefaultHost)
@@ -222,7 +228,7 @@ func TestMergePreflightOutput(t *testing.T) {
 			"; rerun the same command with --merge-method squash, preserving its filters and plan arguments"},
 		{"capability read", false, func(fake *githubtest.GitHub) {
 			fake.Fail(githubtest.OpReadCapabilities, 0, errors.New("offline"))
-		}, method, "global preference: offline" + modified},
+		}, source, "global preference: offline" + modified},
 		{"capability read cancelled", true, func(fake *githubtest.GitHub) {
 			fake.Fail(githubtest.OpReadCapabilities, 0, context.Canceled)
 		}, method, "global preference: context canceled" + modified},
@@ -231,7 +237,7 @@ func TestMergePreflightOutput(t *testing.T) {
 		}, method + "⚠️ Warning: merge policy unverified; repository preferences may be unresolved: offline\n", ""},
 		{"policy lookup", false, func(fake *githubtest.GitHub) {
 			fake.Fail(githubtest.OpCheckMergeAllowed, 42, errors.New("permission denied"))
-		}, method + enabled, "global preference: permission denied" + modified},
+		}, source + enabled, "global preference: permission denied" + modified},
 		{"policy lookup cancelled", true, func(fake *githubtest.GitHub) {
 			fake.Fail(githubtest.OpCheckMergeAllowed, 43, context.Canceled)
 		}, method + enabled, "global preference: context canceled" + modified},
@@ -255,13 +261,27 @@ func TestMergePreflightOutput(t *testing.T) {
 			if test.dryRun {
 				args = append(args, "--dry-run")
 			}
-			run := runWithDeps(t, commandDeps{lister: lister, operator: operator}, "", args...)
-			gotErr := ""
-			if run.err != nil {
-				gotErr = run.err.Error()
+			withoutDetails := ""
+			for line := range strings.Lines(test.wantStderr) {
+				if !strings.HasPrefix(line, "  ") {
+					withoutDetails += line
+				}
 			}
-			if run.stderr != test.wantStderr || gotErr != test.wantErr {
-				t.Fatalf("stderr = %q, error = %q\nwant stderr %q, error %q", run.stderr, gotErr, test.wantStderr, test.wantErr)
+			for _, level := range []struct {
+				args       []string
+				wantStderr string
+			}{
+				{args, withoutDetails},
+				{append([]string{"-v"}, args...), test.wantStderr},
+			} {
+				run := runWithDeps(t, commandDeps{lister: lister, operator: operator}, "", level.args...)
+				gotErr := ""
+				if run.err != nil {
+					gotErr = run.err.Error()
+				}
+				if run.stderr != level.wantStderr || gotErr != test.wantErr {
+					t.Errorf("%v: stderr = %q, error = %q\nwant stderr %q, error %q", level.args, run.stderr, gotErr, level.wantStderr, test.wantErr)
+				}
 			}
 			assertOperatorUnused(t, operator)
 		})

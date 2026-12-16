@@ -304,12 +304,12 @@ func TestExecutePlanFileDryRunFollowsFileOrder(t *testing.T) {
 		"p 10",
 	)
 	operator := githubtest.New()
-	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator}, "", "--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
+	run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator}, "", "-v", "--repo", "owner/repo", "execute", "--plan", path, "--dry-run")
 	if run.err != nil {
 		t.Fatalf("Execute() error = %v", run.err)
 	}
 
-	wantOrder := "Dry run: 3 PR(s) would be processed in this order:\n\n" +
+	wantOrder := "🔵 Dry run: 3 PRs would be processed in this order:\n" +
 		"1. #12 [major] Bump react from 17.0.2 to 18.0.0\n"
 	if !strings.Contains(run.stdout, wantOrder) {
 		t.Fatalf("stdout missing %q:\n%s", wantOrder, run.stdout)
@@ -366,7 +366,7 @@ func TestExecutePlanFileReportsDroppedAndDriftedPRs(t *testing.T) {
 	for _, fragment := range []string{
 		"Not processed (not an open Dependabot PR): #99\n",
 		"Warning: #11 is now [minor], was [patch] when planned\n",
-		"Dry run: 2 PR(s) would be processed in this order:",
+		"Dry run: 2 PRs would be processed in this order:",
 	} {
 		if !strings.Contains(run.stdout, fragment) {
 			t.Fatalf("stdout missing %q:\n%s", fragment, run.stdout)
@@ -391,7 +391,7 @@ func TestExecutePlanFileBlocksPicksThatBecameMajor(t *testing.T) {
 			lines: []string{"repo owner/repo", "pick #12 [minor] react", "pick #10 [patch] lodash"},
 			wantStdout: []string{
 				"Not processed: #12 is now [major], was [minor] when planned; change its bucket to [major] in the plan file to include it\n",
-				"Dry run: 1 PR(s) would be processed in this order:",
+				"Dry run: 1 PR would be processed in this order:",
 				"1. #10 [patch]",
 			},
 			wantAbsent: []string{"1. #12", "2. #12", "Warning: #12"},
@@ -399,7 +399,7 @@ func TestExecutePlanFileBlocksPicksThatBecameMajor(t *testing.T) {
 		{
 			name:       "recording the major bucket re-confirms the pick",
 			lines:      []string{"repo owner/repo", "pick #12 [Major] react", "pick #10 [patch] lodash"},
-			wantStdout: []string{"Dry run: 2 PR(s) would be processed in this order:", "1. #12 [major]"},
+			wantStdout: []string{"Dry run: 2 PRs would be processed in this order:", "1. #12 [major]"},
 			wantAbsent: []string{"Not processed", "Warning"},
 		},
 		{
@@ -462,7 +462,7 @@ func TestExecutePlanFileAcceptsRetiredInfraSensitiveBucket(t *testing.T) {
 
 	for _, fragment := range []string{
 		"Warning: #22 is now [patch], was [infra-sensitive] when planned\n",
-		"Dry run: 2 PR(s) would be processed in this order:",
+		"Dry run: 2 PRs would be processed in this order:",
 		"1. #22 [patch]",
 		"2. #21 [developer-tooling]",
 	} {
@@ -515,11 +515,13 @@ func TestExecutePlanFileExecutesPickedPR(t *testing.T) {
 		t.Fatalf("Execute() error = %v", run.err)
 	}
 
-	if !strings.Contains(run.stdout, "Processing 1 PR(s) in this order:\n1. #12 [major] Bump react from 17.0.2 to 18.0.0\n") {
-		t.Fatalf("stdout missing execution order:\n%s", run.stdout)
+	if want := "🔄 Merging 1 Dependabot PR in owner/repo (merge method: merge)\n"; run.stderr != want {
+		t.Fatalf("stderr = %q, want %q", run.stderr, want)
 	}
-	if !strings.Contains(run.stdout, "Merged: 1") {
-		t.Fatalf("stdout missing merge summary:\n%s", run.stdout)
+	want := "⚪ Left alone: 4 open Dependabot PR(s) not listed in the plan file\n" +
+		"✅ #12 Bump react from 17.0.2 to 18.0.0\n\n📊 Summary: 1 merged\n"
+	if run.stdout != want {
+		t.Fatalf("stdout = %q, want %q", run.stdout, want)
 	}
 	if resolver.calls != 1 {
 		t.Fatalf("ResolveRepo() calls = %d, want 1", resolver.calls)
@@ -944,7 +946,7 @@ func TestLimitKeepsFirstPRsInEachCommandsOrder(t *testing.T) {
 			name: "execute dry run",
 			args: []string{"--limit", "2", "execute", "--dry-run"},
 			wantStdout: []string{
-				"Not included: 1 more eligible PR(s) beyond --limit 2\n\nDry run: 2 PR(s) would be processed in this order:",
+				"Not included: 1 more eligible PR(s) beyond --limit 2\n🔵 Dry run: 2 PRs would be processed in this order:",
 				"1. #13 [ci]",
 				"2. #10 [patch]",
 			},
