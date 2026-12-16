@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["pyte==0.8.2"]
+# dependencies = ["pyte==0.8.2", "wcwidth==0.9.6"]
 # ///
 """Records docs/demo/demo.svg, the terminal recording in the README.
 
@@ -9,7 +9,8 @@
 It builds depflow from this checkout, runs `depflow plan` and `depflow execute --edit` in a
 pseudo-terminal, and edits the plan by typing into a real vi. fake_gh.py stands in for gh, so nothing
 reaches GitHub. depflow runs with its default settings and really waits for the made-up CI, so
-recording takes about six minutes; the SVG cuts the waits short and adds the colors.
+recording takes about six minutes; the SVG cuts the waits short. Status lines keep the color depflow
+gives them, and the SVG colors the rest.
 
 It needs uv, Go and vi, all of which the devcontainer has.
 """
@@ -29,6 +30,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pyte
+from wcwidth import wcswidth
 
 HERE = Path(__file__).resolve().parent
 COLUMNS, ROWS = 104, 20
@@ -40,11 +42,18 @@ set t_RV= t_u7= t_TI= t_TE= t_RB= t_RF=
 """
 
 
+class Line(NamedTuple):
+    """One line of the terminal. Its color is that of its first character, as a status line has only one."""
+
+    text: str
+    color: str = "default"
+
+
 class Frame(NamedTuple):
     """One picture of the recording. Only the editor shows a cursor, as a row and a column."""
 
     seconds: float
-    lines: list[str]
+    lines: list[Line]
     cursor: tuple[int, int] | None = None
 
 
@@ -70,15 +79,21 @@ class Session:
             os.execvpe(command[0], command, env)
 
     def lines(self):
-        return "\n".join(line.rstrip() for line in self.screen.display).rstrip().split("\n")
+        lines = [Line(text.rstrip(), self.screen.buffer[row][0].fg) for row, text in enumerate(self.screen.display)]
+        while len(lines) > 1 and not lines[-1].text:
+            lines.pop()
+        return lines
+
+    def text(self):
+        return [line.text for line in self.lines()]
 
     def keep(self, seconds=None):
         """Adds the screen to the frames, unless it is the one added last."""
         lines = self.lines()
         if seconds is None:
-            seconds = 0.5 if lines[-1].startswith("  Waiting") else 0.2
+            seconds = 0.5 if lines[-1].text.startswith("  Waiting") else 0.2
         cursor = (self.screen.cursor.y, self.screen.cursor.x) if self.editing else None
-        if any(lines) and (not self.frames or self.frames[-1][1:] != (lines, cursor)):
+        if any(line.text for line in lines) and (not self.frames or self.frames[-1][1:] != (lines, cursor)):
             self.frames.append(Frame(seconds, lines, cursor))
 
     def read(self, quiet):
@@ -110,7 +125,7 @@ class Session:
         self.keep(seconds)
 
     def go_to(self, text, seconds):
-        line = next(number for number, line in enumerate(self.lines(), 1) if text in line)
+        line = next(number for number, line in enumerate(self.text(), 1) if text in line)
         self.press(f"{line}G", seconds)
 
     def finish(self, seconds):
@@ -121,7 +136,7 @@ class Session:
         self.frames[-1] = self.frames[-1]._replace(seconds=seconds)
         _, status = os.waitpid(self.process, 0)
         if code := os.waitstatus_to_exitcode(status):
-            sys.exit("\n".join([*self.lines(), f"depflow failed with exit code {code}"]))
+            sys.exit("\n".join([*self.text(), f"depflow failed with exit code {code}"]))
         return self.frames
 
 
@@ -148,7 +163,7 @@ def record(scratch):
     execute = Session(env, "depflow", "execute", "--edit")
     while not execute.editing:
         if not execute.read(0.3):
-            sys.exit("\n".join(["depflow ended without opening the editor:", *execute.lines()]))
+            sys.exit("\n".join(["depflow ended without opening the editor:", *execute.text()]))
     execute.read(1)
     execute.keep(2.4)
     execute.go_to("#209", 0.7)  # move the security update to the top
@@ -168,10 +183,12 @@ def record(scratch):
 
 def at_prompt(command, frames):
     """Puts the prompt and the typed command before frames, and above all but the editor's."""
-    typed = [Frame(0.05, [f"$ {command[:end]}"]) for end in range(len(command) + 1)]
+    typed = [Frame(0.05, [Line(f"$ {command[:end]}")]) for end in range(len(command) + 1)]
     typed[0] = typed[0]._replace(seconds=0.5)
     typed[-1] = typed[-1]._replace(seconds=0.35)
-    return typed + [frame if frame.cursor else frame._replace(lines=[f"$ {command}", *frame.lines]) for frame in frames]
+    return typed + [
+        frame if frame.cursor else frame._replace(lines=[Line(f"$ {command}"), *frame.lines]) for frame in frames
+    ]
 
 
 CELL, LINE, MARGIN, TITLE_BAR = 8, 18.5, 18, 40
@@ -180,26 +197,30 @@ STYLE = """\
 text{font:13.2px ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;fill:#c9d1d9;white-space:pre}
 .prompt{fill:#3fb950}.command{fill:#79c0ff;font-weight:600}.heading{fill:#f0f6fc;font-weight:600}
 .pick{fill:#3fb950;font-weight:600}.skip{fill:#d29922;font-weight:600}.dim{fill:#7d8590}.alert{fill:#ff7b72}
+.red{fill:#ff7b72}.green{fill:#3fb950}.brown{fill:#d29922}.blue{fill:#58a6ff}
 .row{fill:#1f2937}.cursor{fill:#8b949e;opacity:.75}"""
 
 
 def color(line, editor):
-    """Returns the SVG markup for one line of the terminal."""
+    """Returns the SVG markup for one line of the terminal. The colors go by pyte's names: its brown is yellow."""
 
     def span(name, text):
         return f'<tspan class="{name}">{html.escape(text, quote=False)}</tspan>' if text else ""
 
-    if line.startswith("$ "):
-        return span("prompt", "$ ") + span("command", line[2:])
-    if editor and (found := re.match(r"(pick|skip)(.*?)(# security: \w+)?$", line)):
+    text = line.text
+    if line.color != "default" and not editor:
+        return span(line.color, text)
+    if text.startswith("$ "):
+        return span("prompt", "$ ") + span("command", text[2:])
+    if editor and (found := re.match(r"(pick|skip)(.*?)(# security: \w+)?$", text)):
         action, rest, alert = found.groups(default="")
         details = span("dim", rest) if action == "skip" else html.escape(rest, quote=False)
         return span(action, action) + details + span("alert", alert)
-    if editor and line.startswith(("#", "~")):
-        return span("dim", line)
-    if re.match(r"ORDER |Planned order|Excluded by|Processing |Execution Summary|Merged: ", line):
-        return span("heading", line)
-    return html.escape(line, quote=False)
+    if editor and text.startswith(("#", "~")):
+        return span("dim", text)
+    if re.match(r"ORDER |Planned order|Excluded by", text):
+        return span("heading", text)
+    return html.escape(text, quote=False)
 
 
 def render(frames):
@@ -222,9 +243,9 @@ def render(frames):
                 f'<rect class="cursor" x="{column * CELL}" y="{top + row * LINE + 2:g}" width="{CELL}" height="{LINE - 2}"/>'
             )
         for row, line in enumerate(frame.lines, 1):
-            if line:
+            if line.text:
                 # Most lines stay for many frames, so each distinct line is drawn once and reused.
-                text = f'textLength="{len(line) * CELL}">{color(line, editor=bool(frame.cursor))}</text>'
+                text = f'textLength="{wcswidth(line.text) * CELL}">{color(line, editor=bool(frame.cursor))}</text>'
                 name = texts.setdefault(text, f"t{len(texts)}")
                 strip.append(f'<use href="#{name}" y="{top + row * LINE - 4:g}"/>')
     # Without animation, the last frame is the one to see: the finished run.
