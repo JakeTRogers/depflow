@@ -322,26 +322,33 @@ func TestExecuteCommandAdminFlagPassesAdminOverrideToMerge(t *testing.T) {
 	}
 }
 
-func TestExecuteLogsToRedirectedStderr(t *testing.T) {
+// TestExecuteVerbosity runs one admin merge past a failed check with stderr redirected, where no
+// progress bar is drawn and every line has to reach stderr by itself.
+func TestExecuteVerbosity(t *testing.T) {
 	t.Parallel()
 
-	warnings := []string{
+	const (
+		warning = "⚠️ Warning: merging #13 despite failed checks: ci\n"
+		step    = "  #13: merged\n"
+	)
+	records := []string{
 		`level=WARN msg="admin override: continuing despite failed CI checks" pr=13 failed_checks=1`,
 		`level=WARN msg="admin override: bypassed failed check" pr=13 check=ci conclusion=failure`,
+		`level=INFO msg="PR merged" number=13`,
+		`level=DEBUG msg="checks still pending, waiting" number=13`,
 	}
-	const (
-		info  = `level=INFO msg="PR merged" number=13`
-		debug = `level=DEBUG msg="checks still pending, waiting" number=13`
-	)
+	log := []string{"level="}
+	text := []string{warning, step}
 	tests := []struct {
 		name      string
 		verbosity []string
 		want      []string
 		hidden    []string
 	}{
-		{name: "default", want: warnings, hidden: []string{info, debug}},
-		{name: "info", verbosity: []string{"-v"}, want: append([]string{info}, warnings...), hidden: []string{debug}},
-		{name: "debug", verbosity: []string{"-vv"}, want: append([]string{info, debug}, warnings...)},
+		{name: "default", want: []string{warning}, hidden: append(log, step)},
+		{name: "-v", verbosity: []string{"-v"}, want: text, hidden: log},
+		{name: "-vv", verbosity: []string{"-vv"}, want: records, hidden: text},
+		{name: "-vvv", verbosity: []string{"-vvv"}, want: records, hidden: text},
 	}
 
 	for _, test := range tests {
@@ -356,14 +363,14 @@ func TestExecuteLogsToRedirectedStderr(t *testing.T) {
 				if run.err != nil {
 					t.Fatalf("Execute() error = %v\n%s", run.err, run.stdout)
 				}
-				for _, record := range test.want {
-					if !strings.Contains(run.stderr, record) {
-						t.Errorf("stderr missing %q:\n%s", record, run.stderr)
+				for _, text := range test.want {
+					if strings.Count(run.stderr, text) != 1 {
+						t.Errorf("stderr should contain %q once:\n%s", text, run.stderr)
 					}
 				}
-				for _, record := range test.hidden {
-					if strings.Contains(run.stderr, record) {
-						t.Errorf("stderr should not contain %q:\n%s", record, run.stderr)
+				for _, text := range test.hidden {
+					if strings.Contains(run.stderr, text) {
+						t.Errorf("stderr should not contain %q:\n%s", text, run.stderr)
 					}
 				}
 			})

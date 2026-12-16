@@ -27,16 +27,25 @@ type Operator interface {
 	CompareBranches(ctx context.Context, repository repo.Repository, base string, head string) (githubcli.BranchComparison, error)
 }
 
-// Progress provides status updates for a progress indicator.
+// Progress is told how a run is going, while it goes. Its texts can hold text from GitHub, such as
+// the name of a check, as GitHub gave it.
 type Progress interface {
+	// SetStatus says what the run is doing now, for a progress indicator.
 	SetStatus(status string)
+	// Increment counts one more PR as done, for a progress indicator.
 	Increment()
+	// Step reports a step in the processing of PR number, such as "checks passed".
+	Step(number int, step string)
+	// Warn reports something the user may want to act on, though the run goes on.
+	Warn(warning string)
 }
 
 type nopProgress struct{}
 
 func (nopProgress) SetStatus(string) {}
 func (nopProgress) Increment()       {}
+func (nopProgress) Step(int, string) {}
+func (nopProgress) Warn(string)      {}
 
 // Config controls executor merge method, admin override, polling, and timeout behavior.
 type Config struct {
@@ -114,7 +123,7 @@ func Run(ctx context.Context, op Operator, plan planner.Plan, repository repo.Re
 			continue
 		}
 		if cfg.SkipFailed && o.outcome == OutcomeFailed && isPRLocalFailure(o.err) {
-			log.Warn("setting PR aside after failure", "number", item.PR.Number, "error", o.err)
+			log.Debug("setting PR aside after failure", "number", item.PR.Number, "error", o.err)
 			continue
 		}
 		return result, o.stop
@@ -128,6 +137,14 @@ func Run(ctx context.Context, op Operator, plan planner.Plan, repository repo.Re
 		return result, fmt.Errorf("%d PR(s) set aside after failing: %s: %w", len(failed), strings.Join(numbers, ", "), ErrExecutionFailed)
 	}
 	return result, nil
+}
+
+// commits counts n commits, as in "1 commit" or "3 commits".
+func commits(n int) string {
+	if n == 1 {
+		return "1 commit"
+	}
+	return fmt.Sprintf("%d commits", n)
 }
 
 // runner processes the PRs of one Run.
@@ -187,6 +204,7 @@ func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
 	rebased := comparison.BehindBy > 0
 	if rebased {
 		r.log.Info("branch behind base, requesting Dependabot rebase", "number", number, "behind_by", comparison.BehindBy)
+		r.progress.Step(number, fmt.Sprintf("branch is %s behind base, requesting a Dependabot rebase", commits(comparison.BehindBy)))
 		r.progress.SetStatus(fmt.Sprintf("Requesting Dependabot rebase on PR #%d", number))
 		commentID, err := r.op.CommentOnPR(ctx, r.repository, number, dependabotRebaseRequest)
 		if err != nil {
@@ -208,9 +226,12 @@ func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
 	}
 	if len(cr.Failed) > 0 {
 		r.log.Warn("admin override: continuing despite failed CI checks", "pr", number, "failed_checks", len(cr.Failed))
+		names := make([]string, 0, len(cr.Failed))
 		for _, f := range cr.Failed {
 			r.log.Warn("admin override: bypassed failed check", "pr", number, "check", f.Name, "conclusion", f.Conclusion, "state", f.State)
+			names = append(names, f.Name)
 		}
+		r.progress.Warn(fmt.Sprintf("merging #%d despite failed checks: %s", number, strings.Join(names, ", ")))
 	}
 
 	r.progress.SetStatus(fmt.Sprintf("Re-checking PR #%d before merge", number))
@@ -253,6 +274,7 @@ func (r runner) process(ctx context.Context, number int, last bool) prOutcome {
 		return failure(number, err, fmt.Errorf("merging PR #%d: %w", number, err))
 	}
 	r.log.Info("PR merged", "number", number)
+	r.progress.Step(number, "merged")
 	r.progress.SetStatus(fmt.Sprintf("Merged PR #%d", number))
 	// The PR counts as done once it merges, so the progress bar does not wait out its post-merge CI.
 	r.progress.Increment()
@@ -293,7 +315,7 @@ func (r runner) confirmPostMerge(ctx context.Context, number int, base string) p
 	if mergeSHA == "" {
 		return ciFailed(fmt.Errorf("confirming merged PR #%d: merge commit SHA is empty", number))
 	}
-	if err := r.waitForPostMergeCI(ctx, base, mergeSHA); err != nil {
+	if err := r.waitForPostMergeCI(ctx, number, base, mergeSHA); err != nil {
 		if isContextError(err) {
 			merged.stop = err
 			return merged

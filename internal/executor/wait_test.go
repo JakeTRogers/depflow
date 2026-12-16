@@ -58,7 +58,7 @@ func waitOnDependabotRebase(ctx context.Context, fake *githubtest.GitHub, cfg Co
 var acknowledgedOnly = githubtest.RebaseResponse{RebaseAfter: 24 * time.Hour}
 
 func waitOnPostMergeCI(ctx context.Context, fake *githubtest.GitHub, cfg Config) error {
-	return testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(ctx, "main", "abc123")
+	return testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(ctx, 1, "main", "abc123")
 }
 
 // pendingWait is one of the executor's waits, started on a fake whose state keeps it polling until
@@ -639,7 +639,7 @@ func TestWaitForPostMergeCI(t *testing.T) {
 				cfg.PostMergeGrace = tc.cfg.PostMergeGrace
 				cfg.RequirePostMergeCI = tc.cfg.RequirePostMergeCI
 
-				err := testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), "main", "abc123")
+				err := testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), 1, "main", "abc123")
 
 				if tc.wantErr && err == nil {
 					t.Fatal("expected error, got nil")
@@ -665,7 +665,7 @@ func TestWaitForPostMergeCITerminalFailureConclusions(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				fake := githubWithRuns(githubtest.Run{Name: "CI", Conclusion: conclusion, HeadSHA: "abc123"})
 
-				err := testRunner(fake, testConfig(), testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), "main", "abc123")
+				err := testRunner(fake, testConfig(), testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), 1, "main", "abc123")
 				if err == nil {
 					t.Fatalf("expected error for conclusion %q", conclusion)
 				}
@@ -683,7 +683,7 @@ func TestWaitForPostMergeCIReturnsEarlyOnCompletedFailure(t *testing.T) {
 			githubtest.Run{Name: "still-running", HeadSHA: "abc123"},
 		)
 
-		err := testRunner(fake, testConfig(), testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), "main", "abc123")
+		err := testRunner(fake, testConfig(), testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), 1, "main", "abc123")
 		if err == nil {
 			t.Fatal("expected error, got nil")
 		}
@@ -705,7 +705,7 @@ func TestWaitForPostMergeCIShowChecksSanitizesRunNames(t *testing.T) {
 		cfg.ShowChecks = true
 		spy := &spyProgress{}
 
-		if err := testRunner(fake, cfg, testLogger(), spy).waitForPostMergeCI(t.Context(), "main", "abc123"); !errors.Is(err, ErrPostMergeTimeout) {
+		if err := testRunner(fake, cfg, testLogger(), spy).waitForPostMergeCI(t.Context(), 1, "main", "abc123"); !errors.Is(err, ErrPostMergeTimeout) {
 			t.Fatalf("error = %v, want %v while the run stays in progress", err, ErrPostMergeTimeout)
 		}
 
@@ -876,7 +876,7 @@ func TestWaitForPostMergeCIWithoutRunsForMergeCommit(t *testing.T) {
 				log := slog.New(slog.NewTextHandler(&logBuf, nil))
 
 				start := time.Now()
-				err := testRunner(fake, cfg, log, nopProgress{}).waitForPostMergeCI(t.Context(), "main", "abc123")
+				err := testRunner(fake, cfg, log, nopProgress{}).waitForPostMergeCI(t.Context(), 1, "main", "abc123")
 				elapsed := time.Since(start)
 
 				if tc.wantErrIs != nil {
@@ -925,7 +925,7 @@ func TestWaitForPostMergeCIDetectsLatePushRunWithoutPushHistory(t *testing.T) {
 				})
 				cfg := testConfig()
 				cfg.PostMergeGrace = time.Minute
-				err := testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), "main", "abc123")
+				err := testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), 1, "main", "abc123")
 				if err == nil || !strings.Contains(err.Error(), `post-merge run "CI" failed`) {
 					t.Fatalf("error = %v, want late push failure", err)
 				}
@@ -944,7 +944,7 @@ func TestWaitForPostMergeCIIgnoresFailedManagedRuns(t *testing.T) {
 		)
 		cfg := testConfig()
 		cfg.PostMergeGrace = time.Minute
-		if err := testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), "main", "abc123"); err != nil {
+		if err := testRunner(fake, cfg, testLogger(), nopProgress{}).waitForPostMergeCI(t.Context(), 1, "main", "abc123"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})

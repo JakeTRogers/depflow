@@ -221,13 +221,17 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 		SkipFailed:                 execOpts.skipFailed,
 	}
 
-	ui := progress.NewTracker(cmd.ErrOrStderr(), len(plan.Items))
-	verbosity := progress.FromCount(opts.verbosity)
-	log := progress.NewLogger(ui.LogWriter(), verbosity)
+	report := &runReport{
+		Tracker:   progress.NewTracker(cmd.ErrOrStderr(), len(plan.Items)),
+		deps:      deps,
+		verbosity: progress.FromCount(opts.verbosity),
+		stderr:    cmd.ErrOrStderr(),
+	}
+	log := progress.NewLogger(report.Above(report.stderr), report.verbosity)
 
-	result, err := executor.Run(cmd.Context(), deps.operator, plan, repository, cfg, log, ui)
+	result, err := executor.Run(cmd.Context(), deps.operator, plan, repository, cfg, log, report)
 
-	ui.Stop()
+	report.Stop()
 	setAside, notAttempted := result.Remaining(plan)
 	if printErr := printResult(cmd.OutOrStdout(), result, notAttempted, execOpts.showTiming); printErr != nil {
 		if err != nil {

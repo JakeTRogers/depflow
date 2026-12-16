@@ -82,7 +82,7 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 	cmd.PersistentFlags().StringVar(&opts.repo, "repo", "", "GitHub repository in [HOST/]OWNER/REPO format")
 	cmd.PersistentFlags().StringVar(&opts.configPath, "config", "", "use this YAML preferences file instead of the user default")
 	cmd.PersistentFlags().IntVar(&opts.limit, "limit", defaultPullRequestLimit, "maximum number of Dependabot pull requests to return after filtering")
-	cmd.PersistentFlags().CountVarP(&opts.verbosity, "verbose", "v", "increase log verbosity (-v info, -vv debug, -vvv trace)")
+	cmd.PersistentFlags().CountVarP(&opts.verbosity, "verbose", "v", "show more of a run: its details and the steps of each PR (-v), or the debug log (-vv)")
 	cmd.PersistentFlags().StringSliceVar(&opts.ecosystems, "ecosystem", nil, "only include PRs from these ecosystems (repeatable or comma-separated)")
 	cmd.PersistentFlags().StringSliceVar(&opts.excludeEcosystems, "exclude-ecosystem", nil, "exclude PRs from these ecosystems (repeatable or comma-separated)")
 	cmd.PersistentFlags().StringSliceVar(&opts.dependencies, "dependency", nil, "only include PRs whose dependency name contains one of these substrings (repeatable or comma-separated)")

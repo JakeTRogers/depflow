@@ -30,7 +30,7 @@ Add `--help` to any command to list its flags.
 | `--repo [HOST/]OWNER/REPO` | [Chooses the repository](setup.md#choose-a-repository) |
 | `--limit N` | [Limits how many PRs](filtering.md#limit) are included (default: 100) |
 | `--config PATH` | Uses [another configuration file](configuration.md#the-configuration-file) |
-| `-v`, `--verbose` | Logs more [while executing](executing.md#progress-and-logs); repeat it for even more |
+| `-v`, `--verbose` | Shows [more of a run](executing.md#progress-and-logs): `-v` for its details and steps, `-vv` for the debug log |
 
 The filter flags that `scan`, `plan` and `execute` share are listed in [Filtering](filtering.md#filters).
 

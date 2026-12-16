@@ -72,3 +72,14 @@ func sanitizeError(err error) string {
 
 	return sanitize(err.Error())
 }
+
+// detail returns a line that only -v adds: plain text, indented under the status lines.
+func detail(format string, args ...any) string {
+	return "  " + sanitize(fmt.Sprintf(format, args...))
+}
+
+// oneLine joins the lines of value with spaces. A title or a message from gh can hold line breaks,
+// which would spread it over several lines of output.
+func oneLine(value string) string {
+	return strings.Join(strings.Fields(value), " ")
+}

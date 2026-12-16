@@ -150,6 +150,7 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 		if len(checks) == 0 {
 			if graceElapsed {
 				r.log.Info("no CI checks reported, proceeding", "number", number)
+				r.progress.Step(number, "no checks reported")
 				return checkResult{HeadSHA: detail.HeadRefOid}, nil
 			}
 		} else {
@@ -187,6 +188,7 @@ func (r runner) waitForChecks(ctx context.Context, number int, freshCommit bool)
 			if allTerminal && (graceElapsed || !freshCommit) {
 				if len(result.Failed) == 0 {
 					r.log.Info("all checks passed", "number", number)
+					r.progress.Step(number, "checks passed")
 				}
 				return result, nil
 			}
@@ -214,14 +216,14 @@ func isManagedRun(run githubcli.WorkflowRun) bool {
 	return strings.EqualFold(run.Event, "dynamic")
 }
 
-// waitForPostMergeCI polls ListWorkflowRuns on the base branch until all runs for the merge commit
-// complete. GitHub-managed dynamic runs are ignored.
+// waitForPostMergeCI polls ListWorkflowRuns on the base branch until all runs for mergeSHA, the
+// merge commit of PR number, complete. GitHub-managed dynamic runs are ignored.
 //
 // Unless cfg.RequirePostMergeCI is set, a merge commit that starts no runs is not treated as a
 // failure: the wait ends with a warning after cfg.PostMergeGrace (or the timeout, if sooner),
 // since path filters can legitimately skip every workflow. Recent run history cannot establish
 // that the branch has no push-triggered workflows.
-func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA string) error {
+func (r runner) waitForPostMergeCI(ctx context.Context, number int, branch string, mergeSHA string) error {
 	start := time.Now()
 	r.progress.SetStatus(waitStatus(fmt.Sprintf("Waiting for post-merge CI on %s", branch), r.cfg, start, ""))
 
@@ -235,7 +237,9 @@ func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA 
 
 	sawRun := false
 	noRunsStarted := func() error {
-		r.log.Warn("no post-merge workflow runs started for merge commit; continuing", "branch", branch, "merge", mergeSHA, "waited", time.Since(start).Round(time.Second))
+		waited := time.Since(start).Round(time.Second)
+		r.log.Warn("no post-merge workflow runs started for merge commit; continuing", "number", number, "branch", branch, "merge", mergeSHA, "waited", waited)
+		r.progress.Warn(fmt.Sprintf("no post-merge workflow run started for #%d within %s; continuing", number, waited))
 		return nil
 	}
 	timeout := func() error {
@@ -308,7 +312,8 @@ func (r runner) waitForPostMergeCI(ctx context.Context, branch string, mergeSHA 
 		}
 
 		if allCompleted {
-			r.log.Info("post-merge CI passed", "branch", branch)
+			r.log.Info("post-merge CI passed", "number", number, "branch", branch)
+			r.progress.Step(number, "post-merge CI passed")
 			return nil
 		}
 
@@ -396,6 +401,7 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 		}
 		if comparison.BehindBy == 0 {
 			r.log.Info("branch up to date", "number", number)
+			r.progress.Step(number, "branch is up to date")
 			return nil
 		}
 
@@ -409,6 +415,7 @@ func (r runner) waitForDependabotRebase(ctx context.Context, base string, head s
 			case acknowledged:
 				callCtx = ctx
 				r.log.Info("Dependabot acknowledged the Dependabot rebase request", "number", number)
+				r.progress.Step(number, "Dependabot rebase accepted")
 			case time.Since(start) >= r.cfg.RebaseAcknowledgementGrace:
 				return fmt.Errorf("PR #%d: %w", number, ErrDependabotRebaseIgnored)
 			}

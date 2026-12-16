@@ -163,7 +163,7 @@ func writeCompactPlan(writer io.Writer, plan planner.Plan) error {
 }
 
 func planCell(value string) string {
-	value = strings.Join(strings.Fields(sanitize(value)), " ")
+	value = oneLine(sanitize(value))
 	if value == "" {
 		return "unknown"
 	}

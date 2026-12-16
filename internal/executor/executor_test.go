@@ -628,6 +628,9 @@ type spyProgress struct {
 	incs     int
 	// incrementedAt records when each Increment happened.
 	incrementedAt []time.Time
+	// steps holds each Step as "#NUMBER STEP".
+	steps    []string
+	warnings []string
 }
 
 func (s *spyProgress) SetStatus(status string) {
@@ -641,6 +644,88 @@ func (s *spyProgress) Increment() {
 	defer s.mu.Unlock()
 	s.incs++
 	s.incrementedAt = append(s.incrementedAt, time.Now())
+}
+
+func (s *spyProgress) Step(number int, step string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.steps = append(s.steps, fmt.Sprintf("#%d %s", number, step))
+}
+
+func (s *spyProgress) Warn(warning string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.warnings = append(s.warnings, warning)
+}
+
+// TestRunReportsEachStep takes PR #1 through every step, and PR #2, the last one, through what it
+// has no checks and no post-merge CI for.
+func TestRunReportsEachStep(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		rebased := behindPR(1, githubtest.RebaseResponse{AckAfter: time.Second, RebaseAfter: 15 * time.Second})
+		fake := newGitHub(rebased, githubtest.PR{Number: 2})
+		cfg := testConfig()
+		cfg.RebaseAcknowledgementGrace = time.Minute
+		spy := &spyProgress{}
+
+		if _, err := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, testLogger(), spy); err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		want := []string{
+			"#1 branch is 1 commit behind base, requesting a Dependabot rebase",
+			"#1 Dependabot rebase accepted",
+			"#1 branch is up to date",
+			"#1 checks passed",
+			"#1 merged",
+			"#1 post-merge CI passed",
+			"#2 no checks reported",
+			"#2 merged",
+		}
+		if !slices.Equal(spy.steps, want) {
+			t.Errorf("steps =\n%s\nwant\n%s", strings.Join(spy.steps, "\n"), strings.Join(want, "\n"))
+		}
+		if len(spy.warnings) != 0 {
+			t.Errorf("warnings = %v, want none", spy.warnings)
+		}
+	})
+}
+
+// TestRunWarnsAboutAMergeThatNothingChecked covers the two merges a run goes on from although CI
+// did not pass: an admin merge, and one whose merge commit starts no workflow run.
+func TestRunWarnsAboutAMergeThatNothingChecked(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		failing := githubtest.PR{Number: 1, Checks: []githubtest.Check{
+			{Name: "test", Conclusion: "failure"}, {Name: "build", Conclusion: "success"}, {Context: "lint", Conclusion: "cancelled"},
+		}}
+		fake := newGitHub(failing, openPR(2))
+		fake.SetPostMergeCI("main")
+		cfg := testConfig()
+		cfg.Admin = true
+		cfg.PostMergeGrace = 2 * time.Minute
+		spy := &spyProgress{}
+		var logBuf bytes.Buffer
+
+		if _, err := Run(t.Context(), fake, planOf(1, 2), testRepo, cfg, slog.New(slog.NewTextHandler(&logBuf, nil)), spy); err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+		want := []string{
+			"merging #1 despite failed checks: test, lint",
+			"no post-merge workflow run started for #1 within 2m0s; continuing",
+		}
+		if !slices.Equal(spy.warnings, want) {
+			t.Errorf("warnings = %q, want %q", spy.warnings, want)
+		}
+		if steps := []string{"#1 merged", "#2 checks passed", "#2 merged"}; !slices.Equal(spy.steps, steps) {
+			t.Errorf("steps = %q, want %q", spy.steps, steps)
+		}
+		if record := `msg="no post-merge workflow runs started for merge commit; continuing" number=1 branch=main`; !strings.Contains(logBuf.String(), record) {
+			t.Errorf("log output = %s, want it to contain %s", logBuf.String(), record)
+		}
+	})
 }
 
 func TestRunCountsAMergedPRWhenItMerges(t *testing.T) {

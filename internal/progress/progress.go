@@ -1,4 +1,5 @@
-// Package progress provides terminal progress tracking and verbosity-aware logging.
+// Package progress draws a run's progress bar, keeps its other output above the bar, and provides
+// its log.
 package progress
 
 import (
@@ -11,84 +12,61 @@ import (
 	"github.com/vbauerster/mpb/v8/decor"
 )
 
-const levelTrace slog.Level = -8
-
-// Verbosity controls logger filtering for CLI progress output.
+// Verbosity is how much a run prints about itself.
 type Verbosity int
 
 const (
-	// Quiet shows warning and error log messages only.
-	Quiet Verbosity = 0
-	// Info shows info and higher-severity log messages.
-	Info Verbosity = 1
-	// Debug shows debug, info, and higher-severity log messages.
-	Debug Verbosity = 2
-	// Trace shows all log messages, including trace-level output.
-	Trace Verbosity = 3
+	// Quiet prints what came of each PR.
+	Quiet Verbosity = iota
+	// Verbose adds the details of the run and each step of a PR, as plain text.
+	Verbose
+	// Debug adds the debug log, which has the steps and warnings as its records.
+	Debug
 )
 
-// FromCount converts a flag count to a verbosity level, clamping above 3 to Trace.
+// FromCount converts the number of -v flags to a Verbosity. Any number above two means Debug.
 func FromCount(n int) Verbosity {
-	if n <= 0 {
-		return Quiet
-	}
-	if n >= 3 {
-		return Trace
-	}
-	return Verbosity(n)
+	return min(max(Verbosity(n), Quiet), Debug)
 }
 
-func (v Verbosity) level() slog.Level {
-	switch v {
-	case Quiet:
-		return slog.LevelWarn
-	case Info:
-		return slog.LevelInfo
-	case Debug:
-		return slog.LevelDebug
-	default:
-		return levelTrace
-	}
-}
-
-// NewLogger creates a logger configured for the given verbosity.
+// NewLogger returns the logger of a run at verbosity v. It writes to w only at Debug: below that, a
+// run prints its steps and warnings as text instead.
 func NewLogger(w io.Writer, v Verbosity) *slog.Logger {
-	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{
-		Level: v.level(),
-	}))
+	if v < Debug {
+		return slog.New(slog.DiscardHandler)
+	}
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
 type tracker struct {
 	container *mpb.Progress
 	bar       *mpb.Bar
 	statusBar *mpb.Bar
-	logWriter io.Writer
+	// out is what the bar is written to.
+	out io.Writer
+	// drawn reports whether the bar is on a terminal.
+	drawn bool
 
 	mu     sync.Mutex
 	status string
 	once   sync.Once
 }
 
-// Tracker provides progress display and log output coordination for the CLI.
+// Tracker draws the progress of a run, and keeps the run's other output out of its way.
 type Tracker interface {
 	SetStatus(status string)
 	Increment()
-	LogWriter() io.Writer
+	Above(stream io.Writer) io.Writer
 	Stop()
 }
 
 // NewTracker creates a progress tracker writing to out with the given total. It draws the progress
 // bar only when out is a terminal.
 func NewTracker(out io.Writer, total int) Tracker {
-	t := &tracker{}
 	console := cupwriter.New(out, false)
+	t := &tracker{drawn: console.IsTerminal()}
 	t.container = mpb.New(mpb.WithConsoleWriter(console))
-	// The container holds what it is given until it next draws the bar, so without a terminal it
-	// would never write the log.
-	t.logWriter = out
-	if console.IsTerminal() {
-		t.logWriter = t.container
-	}
+	t.out = out
 	t.bar = t.container.AddBar(int64(total),
 		mpb.PrependDecorators(
 			decor.Name("progress ", decor.WCSyncSpaceR),
@@ -123,10 +101,16 @@ func (t *tracker) Increment() {
 	t.bar.Increment()
 }
 
-// LogWriter returns a writer that routes output above the progress bar, or straight to the
-// tracker's output when no bar is drawn.
-func (t *tracker) LogWriter() io.Writer {
-	return t.logWriter
+// Above returns the writer for whole lines meant for stream, one of the command's output streams.
+// Writing to a terminal that the progress bar is on would break the bar, so there the lines go
+// through the bar, which puts them above itself when it next draws, or at Stop at the latest. All
+// other lines go straight to stream: through a bar that is never drawn they would be lost, and
+// through one on another terminal they would end up there.
+func (t *tracker) Above(stream io.Writer) io.Writer {
+	if t.drawn && sameTerminal(t.out, stream) {
+		return t.container
+	}
+	return stream
 }
 
 // Stop finalizes the progress bar. It is safe to call multiple times.

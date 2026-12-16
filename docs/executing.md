@@ -39,7 +39,7 @@ GitHub can take a moment to register the checks for a new commit, so depflow doe
 
 depflow follows the workflow runs that the merge commit started on the base branch. It ignores `dynamic` runs, which GitHub manages itself, such as Dependabot's own update jobs.
 
-If no run starts within 2 minutes, for example because path filters skipped every workflow, depflow logs a warning and goes on. It waits those 2 minutes even if the branch has had no such runs lately, because that doesn't prove it has no workflows. With `--require-post-merge-ci`, no run is a failure instead.
+If no run starts within 2 minutes, for example because path filters skipped every workflow, depflow warns you and goes on. It waits those 2 minutes even if the branch has had no such runs lately, because that doesn't prove it has no workflows. With `--require-post-merge-ci`, no run is a failure instead.
 
 ## When a PR fails
 
@@ -69,13 +69,13 @@ To continue, run: depflow execute --skip-failed --plan /tmp/depflow-resume-12345
 
 ## Merge despite failed checks
 
-`--admin` uses your admin rights to merge past branch protection (`gh pr merge --admin`). depflow still waits for every check to finish. Then it logs one warning for the PR and one for each failed check, approves the PR and merges it.
+`--admin` uses your admin rights to merge past branch protection (`gh pr merge --admin`). depflow still waits for every check to finish. Then it prints one warning that names every failed check, approves the PR and merges it.
 
-GitHub doesn't say which checks are policy and which are tests, so `--admin` gets past **all** failed pre-merge checks. You see its warnings even without `-v`.
+GitHub doesn't say which checks are policy and which are tests, so `--admin` gets past **all** failed pre-merge checks. You see the warning even without `-v`.
 
 ## Progress and logs
 
-In a terminal, two lines of live progress go to stderr, with any logs above them. When stderr goes somewhere else, such as a file, a pipe or a CI job, depflow leaves out the live progress and writes each log line to stderr as it happens. The summary goes to stdout. `Ctrl+C` or `SIGTERM` ends the run promptly, even in the middle of a wait.
+In a terminal, two lines of live progress go to stderr, with everything else that a run prints above them. When stderr goes somewhere else, such as a file, a pipe or a CI job, depflow leaves out the live progress and writes the rest as it happens. The summary goes to stdout. `Ctrl+C` or `SIGTERM` ends the run promptly, even in the middle of a wait.
 
 Wherever depflow prints text from GitHub, such as the title of a PR or the name of a check, it strips terminal control characters first.
 
@@ -83,7 +83,8 @@ Wherever depflow prints text from GitHub, such as the title of a PR or the name 
 | --- | --- |
 | `--show-checks` | What each wait is for: which checks or runs are pending or have failed, or how far a branch is behind |
 | `--show-timing` | How long the current wait has taken, and in the summary, how long each PR took |
-| `-v`, `-vv`, `-vvv` | Info, debug or trace logs (`-v` is short for `--verbose`) |
+| `-v` | Each step of a PR: a Dependabot rebase requested and accepted, the checks passed, the merge and the post-merge CI (`-v` is short for `--verbose`) |
+| `-vv` | The debug log, with the time of every step and warning |
 
 ## Flags
 
