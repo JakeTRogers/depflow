@@ -75,7 +75,7 @@ func TestViewPullRequestWrapsExecutionErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("ViewPullRequest() error = nil, want non-nil")
 	}
-	if !strings.Contains(err.Error(), "viewing pull request #42") {
+	if !strings.Contains(err.Error(), "PR #42: viewing the PR") {
 		t.Fatalf("error %q does not include context", err)
 	}
 	if !strings.Contains(err.Error(), "running gh pr view") {

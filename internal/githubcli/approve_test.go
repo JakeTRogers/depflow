@@ -71,7 +71,7 @@ func TestApprovePullRequestWrapsErrors(t *testing.T) {
 	if err == nil {
 		t.Fatal("ApprovePullRequest() error = nil, want non-nil")
 	}
-	if !strings.Contains(err.Error(), "approving pull request #42") {
+	if !strings.Contains(err.Error(), "PR #42: approving the PR") {
 		t.Fatalf("error %q does not include context", err)
 	}
 }

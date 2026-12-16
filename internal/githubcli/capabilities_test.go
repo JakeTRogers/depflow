@@ -32,10 +32,10 @@ func TestMergePolicyNeedsAMergeMethod(t *testing.T) {
 	t.Parallel()
 	exec := &stubExecutor{}
 	client := newClient(exec)
-	if err := client.MergePullRequest(context.Background(), acmeTool, 42, false, merge.Method{}, ""); err == nil || err.Error() != "merging pull request #42: no merge method given" || !errors.Is(err, merge.ErrNoMethod) {
+	if err := client.MergePullRequest(context.Background(), acmeTool, 42, false, merge.Method{}, ""); err == nil || err.Error() != "PR #42: merging the PR: no merge method given" || !errors.Is(err, merge.ErrNoMethod) {
 		t.Fatalf("MergePullRequest error = %v, want %v", err, merge.ErrNoMethod)
 	}
-	if err := client.CheckMergeAllowed(context.Background(), acmeTool, 42, merge.Method{}); err == nil || err.Error() != "checking merge policy for PR #42: no merge method given" || !errors.Is(err, merge.ErrNoMethod) {
+	if err := client.CheckMergeAllowed(context.Background(), acmeTool, 42, merge.Method{}); err == nil || err.Error() != "PR #42: checking merge policy: no merge method given" || !errors.Is(err, merge.ErrNoMethod) {
 		t.Fatalf("CheckMergeAllowed error = %v, want %v", err, merge.ErrNoMethod)
 	}
 	if len(exec.calls) != 0 {

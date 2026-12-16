@@ -218,11 +218,11 @@ func truncateOutput(output string, limit int) string {
 func (c *client) runJSON(ctx context.Context, destination any, args ...string) error {
 	output, err := c.exec.Run(ctx, args...)
 	if err != nil {
-		return fmt.Errorf("running gh %s: %w", commandSummary(args), err)
+		return &OperationError{Operation: "running gh " + commandSummary(args), Err: err}
 	}
 
 	if err := json.Unmarshal(output, destination); err != nil {
-		return fmt.Errorf("decoding gh %s JSON: %w", commandSummary(args), err)
+		return &OperationError{Operation: "decoding gh " + commandSummary(args) + " JSON", Err: err}
 	}
 
 	return nil

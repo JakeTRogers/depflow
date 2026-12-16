@@ -2,7 +2,6 @@ package githubcli
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
 )
@@ -31,7 +30,7 @@ func (c *client) ListWorkflowRuns(ctx context.Context, repository repo.Repositor
 
 	var runs []WorkflowRun
 	if err := c.runJSON(ctx, &runs, args...); err != nil {
-		return nil, fmt.Errorf("listing workflow runs for branch %s: %w", branch, err)
+		return nil, &OperationError{Operation: "listing workflow runs for branch " + branch, Err: err}
 	}
 
 	return runs, nil

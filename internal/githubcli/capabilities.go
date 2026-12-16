@@ -103,12 +103,15 @@ func (c *client) ReadMergeCapabilities(ctx context.Context, repository repo.Repo
 
 // CheckMergeAllowed refreshes repository permissions and rejects queue-managed PRs.
 func (c *client) CheckMergeAllowed(ctx context.Context, repository repo.Repository, number int, method merge.Method) error {
+	failed := func(err error) error {
+		return &OperationError{PR: number, Operation: "checking merge policy", Err: err}
+	}
 	if method.IsZero() {
-		return fmt.Errorf("checking merge policy for PR #%d: %w", number, merge.ErrNoMethod)
+		return failed(merge.ErrNoMethod)
 	}
 	args, err := apiArgs(repository, graphqlEndpoint)
 	if err != nil {
-		return fmt.Errorf("checking merge policy for PR #%d: %w", number, err)
+		return failed(err)
 	}
 	const query = `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){url mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed pullRequest(number:$number){isMergeQueueEnabled}}}`
 	var response struct {
@@ -126,21 +129,21 @@ func (c *client) CheckMergeAllowed(ctx context.Context, repository repo.Reposito
 	}
 	args = append(args, "-f", "query="+query, "-F", "number="+strconv.Itoa(number))
 	if err := c.runJSON(ctx, &response, args...); err != nil {
-		return fmt.Errorf("checking merge policy for PR #%d: %w", number, err)
+		return failed(err)
 	}
 	if len(response.Errors) > 0 {
-		return fmt.Errorf("checking merge policy: %s", response.Errors[0].Message)
+		return failed(errors.New(response.Errors[0].Message))
 	}
 	caps, err := response.Data.Repository.capabilities()
 	if err != nil {
-		return err
+		return failed(err)
 	}
 	queue := response.Data.Repository.PullRequest.IsMergeQueueEnabled
 	if queue == nil {
-		return fmt.Errorf("GitHub did not return merge queue status for PR #%d", number)
+		return failed(errors.New("GitHub did not return merge queue status"))
 	}
 	if *queue {
-		return fmt.Errorf("PR #%d targets a merge-queue-enabled branch: %w", number, ErrMergeQueueUnsupported)
+		return &OperationError{PR: number, Operation: "targets a merge-queue-enabled branch", Err: ErrMergeQueueUnsupported}
 	}
 	return caps.Require(method)
 }
