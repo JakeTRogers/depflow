@@ -5,6 +5,7 @@ package progress
 import (
 	"io"
 	"log/slog"
+	"os"
 	"sync"
 
 	"github.com/vbauerster/cupwriter"
@@ -64,6 +65,10 @@ type Tracker interface {
 // bar only when out is a terminal.
 func NewTracker(out io.Writer, total int) Tracker {
 	console := cupwriter.New(out, false)
+	if file, ok := out.(*os.File); ok && console.IsTerminal() {
+		console = cupwriter.New(fromLineStart{file}, false)
+		console.SetTermFd(int(file.Fd()))
+	}
 	t := &tracker{drawn: console.IsTerminal()}
 	t.container = mpb.New(mpb.WithConsoleWriter(console))
 	t.out = out
@@ -87,6 +92,17 @@ func NewTracker(out io.Writer, total int) Tracker {
 		),
 	)
 	return t
+}
+
+// fromLineStart starts every write at the beginning of the line. The bar is redrawn from where the
+// cursor is, and that is the start of a line only until the terminal prints ^C there on Ctrl+C.
+type fromLineStart struct {
+	terminal io.Writer
+}
+
+func (w fromLineStart) Write(p []byte) (int, error) {
+	n, err := w.terminal.Write(append([]byte{'\r'}, p...))
+	return max(n-1, 0), err
 }
 
 // SetStatus updates the current status text shown on the bar.

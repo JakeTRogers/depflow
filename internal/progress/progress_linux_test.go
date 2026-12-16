@@ -81,6 +81,26 @@ func TestTrackerAboveKeepsTheBarIntact(t *testing.T) {
 	}
 }
 
+// TestTrackerRedrawsFromTheStartOfTheLine puts ^C after the bar, as a terminal does on Ctrl+C. The
+// next draw has to go back to the start of the line first, or the line above the bar would start
+// with the first two characters of the bar.
+func TestTrackerRedrawsFromTheStartOfTheLine(t *testing.T) {
+	t.Parallel()
+
+	stderr, terminalOutput := openTerminal(t)
+	tr := NewTracker(stderr, 1)
+	if _, err := fmt.Fprint(stderr, "^C"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintln(tr.Above(stderr), "line"); err != nil {
+		t.Fatalf("Above() error = %v", err)
+	}
+	tr.Stop()
+	if got := terminalOutput(); !strings.Contains(got, "^C\r") {
+		t.Errorf("terminal got %q, want a carriage return after ^C", got)
+	}
+}
+
 func TestTrackerAboveATerminalWithoutABar(t *testing.T) {
 	t.Parallel()
 
