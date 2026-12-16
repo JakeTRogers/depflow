@@ -118,7 +118,7 @@ func writeLine(builder *strings.Builder, action Action, item planner.PlannedPR, 
 	builder.WriteString("\n")
 }
 
-// oneLine strips terminal control bytes and collapses all whitespace so GitHub-derived text
+// oneLine strips terminal control characters and collapses all whitespace so GitHub-derived text
 // cannot break the one-PR-per-line format.
 func oneLine(value string) string {
 	return strings.Join(strings.Fields(terminal.Sanitize(value)), " ")
