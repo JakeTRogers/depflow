@@ -7,6 +7,7 @@ import (
 
 	"github.com/JakeTRogers/depflow/v3/internal/dependabot"
 	"github.com/JakeTRogers/depflow/v3/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/JakeTRogers/depflow/v3/internal/terminal"
 )
 
@@ -32,14 +33,11 @@ func writeExcludedPRs(writer io.Writer, heading string, excluded []dependabot.Ex
 }
 
 // writeLimitNotice reports how many eligible PRs were deferred because --limit was reached.
-func writeLimitNotice(writer io.Writer, deferred, limit int) error {
+func writeLimitNotice(deps commandDeps, writer io.Writer, deferred, limit int) error {
 	if deferred == 0 {
 		return nil
 	}
-	if _, err := fmt.Fprintf(writer, "Not included: %d more eligible PR(s) %s\n", deferred, selection.DeferredReason(limit)); err != nil {
-		return fmt.Errorf("writing limit notice: %w", err)
-	}
-	return nil
+	return deps.printStatus(writer, status.Deferred, "Not included: %d more eligible PR(s) %s", deferred, selection.DeferredReason(limit))
 }
 
 func rerunWithRepoHint(suffix string) string {

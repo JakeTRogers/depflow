@@ -228,7 +228,7 @@ func TestMergePreflightOutput(t *testing.T) {
 		}, method, "global preference: context canceled" + modified},
 		{"unverified capability read", true, func(fake *githubtest.GitHub) {
 			fake.Fail(githubtest.OpReadCapabilities, 0, errors.New("offline"))
-		}, method + "Warning: merge policy unverified; repository preferences may be unresolved: offline\n", ""},
+		}, method + "⚠️ Warning: merge policy unverified; repository preferences may be unresolved: offline\n", ""},
 		{"policy lookup", false, func(fake *githubtest.GitHub) {
 			fake.Fail(githubtest.OpCheckMergeAllowed, 42, errors.New("permission denied"))
 		}, method + enabled, "global preference: permission denied" + modified},
@@ -238,7 +238,7 @@ func TestMergePreflightOutput(t *testing.T) {
 		{"unverified policy lookups", true, func(fake *githubtest.GitHub) {
 			fake.Fail(githubtest.OpCheckMergeAllowed, 42, errors.New("permission denied"))
 			fake.Fail(githubtest.OpCheckMergeAllowed, 43, errors.New("rate limited\x1b[2J"))
-		}, method + enabled + "Warning: merge policy unverified: permission denied\nWarning: merge policy unverified: rate limited[2J\n", ""},
+		}, method + enabled + "⚠️ Warning: merge policy unverified: permission denied\n⚠️ Warning: merge policy unverified: rate limited[2J\n", ""},
 		{"queue", true, func(fake *githubtest.GitHub) {
 			fake.Fail(githubtest.OpCheckMergeAllowed, 43, fmt.Errorf("PR #43 targets a merge-queue-enabled branch: %w", githubcli.ErrMergeQueueUnsupported))
 		}, method + enabled, "global preference: PR #43 targets a merge-queue-enabled branch: " + githubcli.ErrMergeQueueUnsupported.Error() + modified},

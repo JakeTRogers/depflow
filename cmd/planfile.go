@@ -11,6 +11,7 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/planfile"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
 	"github.com/JakeTRogers/depflow/v3/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 )
 
@@ -45,26 +46,26 @@ func rejectFilterFlagsWithPlanFile(cmd *cobra.Command) error {
 	return nil
 }
 
-func writePlanFileNotices(w io.Writer, res planfile.Resolution, reportUnlisted bool) error {
-	var builder strings.Builder
+// writePlanFileNotices reports what changed since the plan file behind res was written.
+func writePlanFileNotices(deps commandDeps, w io.Writer, res planfile.Resolution, reportUnlisted bool) error {
+	var lines []string
+	add := func(marker status.Marker, format string, args ...any) {
+		lines = append(lines, deps.statusLine(w, marker, format, args...)+"\n")
+	}
 	if len(res.NotProcessed) > 0 {
-		fmt.Fprintf(&builder, "Not processed (not an open Dependabot PR): %s\n", formatPRNumbers(res.NotProcessed))
+		add(status.Warning, "Not processed (not an open Dependabot PR): %s", formatPRNumbers(res.NotProcessed))
 	}
 	for _, drift := range res.Blocked {
-		fmt.Fprintf(&builder, "Not processed: #%d is now [major], was [%s] when planned; change its bucket to [major] in the plan file to include it\n", drift.Number, sanitize(string(drift.Was)))
+		add(status.Warning, "Not processed: #%d is now [major], was [%s] when planned; change its bucket to [major] in the plan file to include it", drift.Number, drift.Was)
 	}
 	for _, drift := range res.Drifted {
-		fmt.Fprintf(&builder, "Warning: #%d is now [%s], was [%s] when planned\n", drift.Number, drift.Now, sanitize(string(drift.Was)))
+		add(status.Warning, "Warning: #%d is now [%s], was [%s] when planned", drift.Number, drift.Now, drift.Was)
 	}
 	if reportUnlisted && res.Unlisted > 0 {
-		fmt.Fprintf(&builder, "Left alone: %d open Dependabot PR(s) not listed in the plan file\n", res.Unlisted)
+		add(status.LeftOut, "Left alone: %d open Dependabot PR(s) not listed in the plan file", res.Unlisted)
 	}
-	if builder.Len() == 0 {
-		return nil
-	}
-	builder.WriteString("\n")
 
-	if _, err := io.WriteString(w, builder.String()); err != nil {
+	if _, err := io.WriteString(w, strings.Join(lines, "")); err != nil {
 		return fmt.Errorf("writing plan file notices: %w", err)
 	}
 	return nil
@@ -137,16 +138,16 @@ func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, 
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
-	if err := warnUnmatchedEcosystems(cmd.ErrOrStderr(), prs, opts); err != nil {
+	if err := warnUnmatchedEcosystems(deps, cmd.ErrOrStderr(), prs, opts); err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
 	if len(prs) == 0 {
-		return planfile.Resolution{}, repo.Repository{}, false, printLine(cmd.OutOrStdout(), noOpenDependabotPRsMessage)
+		return planfile.Resolution{}, repo.Repository{}, false, deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noOpenDependabotPRsMessage)
 	}
 
 	selected := selection.Select(prs, criteria)
 	if selected.Empty() {
-		return planfile.Resolution{}, repo.Repository{}, false, printLine(cmd.OutOrStdout(), noEligiblePRsMessage)
+		return planfile.Resolution{}, repo.Repository{}, false, deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noEligiblePRsMessage)
 	}
 
 	if deps.editor == nil {

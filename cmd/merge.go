@@ -14,6 +14,7 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/merge"
 	"github.com/JakeTRogers/depflow/v3/internal/planner"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 )
 
@@ -52,7 +53,7 @@ func prepareMerge(cmd *cobra.Command, deps commandDeps, execOpts *executeOptions
 		if !execOpts.dryRun || errors.Is(unavailable, context.Canceled) {
 			return method, repository, unavailable
 		}
-		return method, repository, warnUnverifiedRepository(stderr, unavailable)
+		return method, repository, warnUnverifiedRepository(deps, stderr, unavailable)
 	}
 
 	preflight, err := executor.Preflight(ctx, deps.operator, plan, repository, method.Method, execOpts.dryRun)
@@ -63,12 +64,12 @@ func prepareMerge(cmd *cobra.Command, deps commandDeps, execOpts *executeOptions
 	}
 	for _, warning := range preflight.Warnings {
 		if warning.IsCapabilityRead() {
-			if err := warnUnverifiedRepository(stderr, warning); err != nil {
+			if err := warnUnverifiedRepository(deps, stderr, warning); err != nil {
 				return method, repository, err
 			}
 			continue
 		}
-		if err := printLine(stderr, "Warning: merge policy unverified: "+sanitize(warning.Error())); err != nil {
+		if err := deps.printStatus(stderr, status.Warning, "Warning: merge policy unverified: %v", warning); err != nil {
 			return method, repository, err
 		}
 	}
@@ -80,8 +81,8 @@ func prepareMerge(cmd *cobra.Command, deps commandDeps, execOpts *executeOptions
 
 // warnUnverifiedRepository warns that a dry run could not read the repository's merge policy, so
 // its repository preferences may be unresolved too.
-func warnUnverifiedRepository(w io.Writer, err error) error {
-	return printLine(w, "Warning: merge policy unverified; repository preferences may be unresolved: "+sanitize(err.Error()))
+func warnUnverifiedRepository(deps commandDeps, w io.Writer, err error) error {
+	return deps.printStatus(w, status.Warning, "Warning: merge policy unverified; repository preferences may be unresolved: %v", err)
 }
 
 func mergePreflightError(method config.Value, err error) error {

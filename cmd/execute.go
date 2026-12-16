@@ -13,6 +13,7 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/progress"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
 	"github.com/JakeTRogers/depflow/v3/internal/selection"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 )
 
@@ -104,7 +105,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := warnUnmatchedEcosystems(cmd.ErrOrStderr(), prs, opts); err != nil {
+			if err := warnUnmatchedEcosystems(deps, cmd.ErrOrStderr(), prs, opts); err != nil {
 				return err
 			}
 
@@ -115,7 +116,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 					return err
 				}
 			}
-			if err := writeLimitNotice(cmd.OutOrStdout(), len(selected.Deferred), opts.limit); err != nil {
+			if err := writeLimitNotice(deps, cmd.OutOrStdout(), len(selected.Deferred), opts.limit); err != nil {
 				return err
 			}
 
@@ -124,15 +125,9 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 					if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 						return fmt.Errorf("writing execute output spacing: %w", err)
 					}
-					if _, err := fmt.Fprintln(cmd.OutOrStdout(), noEligiblePRsMessage); err != nil {
-						return fmt.Errorf("writing execute output: %w", err)
-					}
-					return nil
+					return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noEligiblePRsMessage)
 				}
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), noOpenDependabotPRsMessage); err != nil {
-					return fmt.Errorf("writing execute output: %w", err)
-				}
-				return nil
+				return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noOpenDependabotPRsMessage)
 			}
 
 			if len(excluded) > 0 || len(selected.Deferred) > 0 {
@@ -170,15 +165,15 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 // executes it in file order.
 func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, res planfile.Resolution, repository repo.Repository, reportUnlisted bool) error {
 	out := cmd.OutOrStdout()
-	if err := writePlanFileNotices(out, res, reportUnlisted); err != nil {
+	if err := writePlanFileNotices(deps, out, res, reportUnlisted); err != nil {
 		return err
 	}
 
 	if res.Picked == 0 {
-		return printLine(out, noPickLinesMessage)
+		return deps.printStatus(out, status.LeftOut, noPickLinesMessage)
 	}
 	if len(res.Plan.Items) == 0 {
-		return printLine(out, noOpenPickedPRsMessage)
+		return deps.printStatus(out, status.LeftOut, noOpenPickedPRsMessage)
 	}
 
 	// Bucket reasons describe the planner's ordering, which the file overrides, so list only

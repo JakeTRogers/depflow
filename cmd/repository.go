@@ -14,10 +14,8 @@ import (
 
 // defaultHost is the host of a bare OWNER/REPO: GH_HOST when set, else github.com.
 func defaultHost(deps commandDeps) string {
-	if deps.getenv != nil {
-		if host := strings.TrimSpace(deps.getenv("GH_HOST")); host != "" {
-			return host
-		}
+	if host := strings.TrimSpace(deps.env("GH_HOST")); host != "" {
+		return host
 	}
 	return repo.DefaultHost
 }

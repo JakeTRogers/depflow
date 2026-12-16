@@ -179,7 +179,7 @@ func TestPlanOutputFileWritesPlanAndHint(t *testing.T) {
 		t.Fatalf("Execute() error = %v", run.err)
 	}
 
-	wantStdout := "Wrote plan for 3 PR(s) to " + path + " (2 more listed as skip).\nEdit it, then run: depflow --repo owner/repo execute --plan " + path + "\n"
+	wantStdout := "📝 Wrote plan for 3 PR(s) to " + path + " (2 more listed as skip).\n   Edit it, then run: depflow --repo owner/repo execute --plan " + path + "\n"
 	if run.stdout != wantStdout {
 		t.Fatalf("stdout = %q, want %q", run.stdout, wantStdout)
 	}

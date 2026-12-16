@@ -3,7 +3,7 @@ package cmd
 
 import (
 	"context"
-	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -12,6 +12,7 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/executor"
 	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
+	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 )
 
@@ -31,6 +32,9 @@ type commandDeps struct {
 	resumeGOOS string
 	// getenv reads the environment, such as GH_HOST; nil reads an empty environment.
 	getenv func(string) string
+	// isTerminal reports whether an output stream is a terminal that can show color; nil means that
+	// none is.
+	isTerminal func(io.Writer) bool
 }
 
 type commandOptions struct {
@@ -51,17 +55,18 @@ type commandOptions struct {
 
 const defaultPullRequestLimit = 100
 
-func defaultDeps() (commandDeps, error) {
+func defaultDeps() commandDeps {
 	client := githubcli.NewLazyClient()
 
 	return commandDeps{
-		lister:    client,
-		operator:  client,
-		resolver:  client,
-		editor:    newTerminalEditor(),
-		resumeDir: os.TempDir(),
-		getenv:    os.Getenv,
-	}, nil
+		lister:     client,
+		operator:   client,
+		resolver:   client,
+		editor:     newTerminalEditor(),
+		resumeDir:  os.TempDir(),
+		getenv:     os.Getenv,
+		isTerminal: status.IsTerminal,
+	}
 }
 
 func newRootCommand(deps commandDeps) *cobra.Command {
@@ -102,25 +107,16 @@ func newRootCommand(deps commandDeps) *cobra.Command {
 
 // Execute runs the root command and exits non-zero on failure.
 func Execute() {
-	if err := execute(); err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, sanitize(err.Error()))
+	deps := defaultDeps()
+	if err := execute(deps); err != nil {
+		reportError(deps, os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func execute() error {
-	deps, err := defaultDeps()
-	if err != nil {
-		return err
-	}
-
+func execute(deps commandDeps) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	rootCmd := newRootCommand(deps)
-	if err := rootCmd.ExecuteContext(ctx); err != nil {
-		return err
-	}
-
-	return nil
+	return newRootCommand(deps).ExecuteContext(ctx)
 }

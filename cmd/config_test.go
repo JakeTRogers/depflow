@@ -145,6 +145,9 @@ func TestConfigEdit(t *testing.T) {
 			t.Fatalf("%s: %+v", test.name, run)
 		}
 		if !test.wantError {
+			if want := "🔧 Updated " + path + "\n"; run.stdout != want {
+				t.Fatalf("stdout = %q, want %q", run.stdout, want)
+			}
 			document, err := config.Load(path, false)
 			if err != nil || document.MergeMethod == nil || *document.MergeMethod != "squash" {
 				t.Fatalf("%+v %v", document, err)
