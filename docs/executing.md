@@ -75,7 +75,7 @@ GitHub doesn't say which checks are policy and which are tests, so `--admin` get
 
 ## Progress and logs
 
-Two lines of live progress go to stderr, with any logs above them. The summary goes to stdout. `Ctrl+C` or `SIGTERM` ends the run promptly, even in the middle of a wait.
+In a terminal, two lines of live progress go to stderr, with any logs above them. When stderr goes somewhere else, such as a file, a pipe or a CI job, depflow leaves out the live progress and writes each log line to stderr as it happens. The summary goes to stdout. `Ctrl+C` or `SIGTERM` ends the run promptly, even in the middle of a wait.
 
 Wherever depflow prints text from GitHub, such as the title of a PR or the name of a check, it strips terminal control characters first.
 

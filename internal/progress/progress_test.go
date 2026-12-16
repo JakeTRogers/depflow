@@ -3,7 +3,10 @@ package progress
 import (
 	"bytes"
 	"context"
+	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -144,29 +147,36 @@ func TestTrackerLifecycle(t *testing.T) {
 	tr.Stop()
 }
 
-func TestTrackerLogWriter(t *testing.T) {
+func TestTrackerLogWriterWritesStraightToOutputThatIsNotATerminal(t *testing.T) {
 	t.Parallel()
 
-	var buf bytes.Buffer
-	tr := NewTracker(&buf, 1)
-
-	w := tr.LogWriter()
-	if w == nil {
-		t.Fatal("LogWriter() returned nil")
-	}
-
-	// Verify the writer accepts data without error.
-	// We don't assert the buffer content because mpb controls rendering timing.
-	n, err := w.Write([]byte("test line\n"))
+	path := filepath.Join(t.TempDir(), "run.log")
+	out, err := os.Create(path)
 	if err != nil {
-		t.Fatalf("LogWriter().Write() error: %v", err)
+		t.Fatalf("Create() error = %v", err)
 	}
-	if n != len("test line\n") {
-		t.Errorf("LogWriter().Write() = %d, want %d", n, len("test line\n"))
+	t.Cleanup(func() { _ = out.Close() })
+	assertLog := func(when, want string) {
+		t.Helper()
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("ReadFile() error = %v", err)
+		}
+		if string(got) != want {
+			t.Fatalf("output %s = %q, want %q", when, got, want)
+		}
 	}
 
+	tr := NewTracker(out, 1)
+	if _, err := io.WriteString(tr.LogWriter(), "test line\n"); err != nil {
+		t.Fatalf("LogWriter().Write() error = %v", err)
+	}
+	assertLog("while the tracker runs", "test line\n")
+
+	tr.SetStatus("working")
 	tr.Increment()
 	tr.Stop()
+	assertLog("after Stop, without a progress bar", "test line\n")
 }
 
 func contains(s, substr string) bool {

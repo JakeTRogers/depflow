@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"github.com/vbauerster/cupwriter"
 	"github.com/vbauerster/mpb/v8"
 	"github.com/vbauerster/mpb/v8/decor"
 )
@@ -61,6 +62,7 @@ type tracker struct {
 	container *mpb.Progress
 	bar       *mpb.Bar
 	statusBar *mpb.Bar
+	logWriter io.Writer
 
 	mu     sync.Mutex
 	status string
@@ -75,10 +77,18 @@ type Tracker interface {
 	Stop()
 }
 
-// NewTracker creates a progress tracker writing to out with the given total.
+// NewTracker creates a progress tracker writing to out with the given total. It draws the progress
+// bar only when out is a terminal.
 func NewTracker(out io.Writer, total int) Tracker {
 	t := &tracker{}
-	t.container = mpb.New(mpb.WithOutput(out))
+	console := cupwriter.New(out, false)
+	t.container = mpb.New(mpb.WithConsoleWriter(console))
+	// The container holds what it is given until it next draws the bar, so without a terminal it
+	// would never write the log.
+	t.logWriter = out
+	if console.IsTerminal() {
+		t.logWriter = t.container
+	}
 	t.bar = t.container.AddBar(int64(total),
 		mpb.PrependDecorators(
 			decor.Name("progress ", decor.WCSyncSpaceR),
@@ -113,9 +123,10 @@ func (t *tracker) Increment() {
 	t.bar.Increment()
 }
 
-// LogWriter returns a writer that routes output above the progress bar.
+// LogWriter returns a writer that routes output above the progress bar, or straight to the
+// tracker's output when no bar is drawn.
 func (t *tracker) LogWriter() io.Writer {
-	return t.container
+	return t.logWriter
 }
 
 // Stop finalizes the progress bar. It is safe to call multiple times.

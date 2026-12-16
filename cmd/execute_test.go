@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/JakeTRogers/depflow/v3/internal/executor"
 	"github.com/JakeTRogers/depflow/v3/internal/githubcli"
@@ -317,6 +319,55 @@ func TestExecuteCommandAdminFlagPassesAdminOverrideToMerge(t *testing.T) {
 	}
 	if !strings.Contains(stdout.String(), "#42 Bump lodash from 4.17.20 to 4.17.21 — merged") {
 		t.Fatalf("stdout = %q, want merged execution summary", stdout.String())
+	}
+}
+
+func TestExecuteLogsToRedirectedStderr(t *testing.T) {
+	t.Parallel()
+
+	warnings := []string{
+		`level=WARN msg="admin override: continuing despite failed CI checks" pr=13 failed_checks=1`,
+		`level=WARN msg="admin override: bypassed failed check" pr=13 check=ci conclusion=failure`,
+	}
+	const (
+		info  = `level=INFO msg="PR merged" number=13`
+		debug = `level=DEBUG msg="checks still pending, waiting" number=13`
+	)
+	tests := []struct {
+		name      string
+		verbosity []string
+		want      []string
+		hidden    []string
+	}{
+		{name: "default", want: warnings, hidden: []string{info, debug}},
+		{name: "info", verbosity: []string{"-v"}, want: append([]string{info}, warnings...), hidden: []string{debug}},
+		{name: "debug", verbosity: []string{"-vv"}, want: append([]string{info, debug}, warnings...)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				// #13 is first in the plan. Its check is pending at the first look, then fails.
+				operator := fakeGitHub(planFileFixture())
+				operator.Push(13, "pr-13-failing", []githubtest.Check{{Name: "ci", Conclusion: "failure", After: time.Second}})
+				args := append(test.verbosity, "--repo", "owner/repo", "--limit", "1", "execute", "--admin")
+				run := runWithDeps(t, commandDeps{lister: planFileFixture(), operator: operator}, "", args...)
+				if run.err != nil {
+					t.Fatalf("Execute() error = %v\n%s", run.err, run.stdout)
+				}
+				for _, record := range test.want {
+					if !strings.Contains(run.stderr, record) {
+						t.Errorf("stderr missing %q:\n%s", record, run.stderr)
+					}
+				}
+				for _, record := range test.hidden {
+					if strings.Contains(run.stderr, record) {
+						t.Errorf("stderr should not contain %q:\n%s", record, run.stderr)
+					}
+				}
+			})
+		})
 	}
 }
 
