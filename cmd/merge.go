@@ -36,8 +36,8 @@ func mergeMethodCompletions(deps commandDeps, opts *commandOptions) func(*cobra.
 // resolved through gh; the returned Repository is the one the run uses from then on. A dry run
 // reports checks it cannot complete as warnings, and skips the preflight when it cannot resolve the
 // repository.
-func prepareMerge(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, plan planner.Plan, target repo.Repository) (config.Value, repo.Repository, error) {
-	ctx, stderr := cmd.Context(), deps.printer(cmd.ErrOrStderr())
+func prepareMerge(cmd *cobra.Command, deps commandDeps, stderr printer, opts *commandOptions, execOpts *executeOptions, plan planner.Plan, target repo.Repository) (config.Value, repo.Repository, error) {
+	ctx := cmd.Context()
 	repository, unavailable := resolveRepository(ctx, deps, target)
 	if unavailable == nil && deps.operator == nil {
 		unavailable = errors.New("no repository capability reader configured")

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -345,6 +347,115 @@ func TestExecuteReportsOutputItCouldNotWrite(t *testing.T) {
 				}
 				if merges := operator.Calls(githubtest.OpMerge); len(merges) != 2 {
 					t.Errorf("merges = %v, want #13 and #11", merges)
+				}
+			})
+		})
+	}
+}
+
+// closingPipe is a pipe whose reader closes it after so many reads, each of one write.
+type closingPipe struct {
+	reads int
+	text  bytes.Buffer
+}
+
+func (c *closingPipe) Write(p []byte) (int, error) {
+	if c.reads == 0 {
+		return 0, syscall.EPIPE
+	}
+	c.reads--
+	return c.text.Write(p)
+}
+
+// TestExecuteFinishesWhenItsOutputCloses closes what reads the output of a run early, as head does,
+// and checks that the run still merges every PR that it can, and what it reports where.
+func TestExecuteFinishesWhenItsOutputCloses(t *testing.T) {
+	t.Parallel()
+
+	const (
+		started = "🔄 Merging 3 Dependabot PRs in owner/repo (merge method: merge)\n"
+		broken  = "writing output: broken pipe\n"
+		resume  = "📝 To continue, run: depflow --repo=owner/repo execute --plan {{RESUME}}\n   #10 is listed first. To leave it out, change its line to skip.\n"
+	)
+	changedPlan := writeTestPlan(t, "repo owner/repo", "pick #99", "pick #13 [patch]", "pick #10", "pick #11", "skip #12", "skip #14")
+	tests := []struct {
+		name string
+		args []string
+		// reads is how often stdout is read. All of stderr is, unless it goes to the same pipe, as with
+		// 2>&1.
+		reads      int
+		sameStderr bool
+		// failing makes the checks of #10 fail, which stops the run before #11.
+		failing    bool
+		want       string
+		wantStderr string
+	}{
+		{name: "stdout, before a line is read", args: []string{"execute"}, want: "", wantStderr: started + "🔴 Error: " + broken},
+		{name: "stdout, after a line", args: []string{"execute"}, reads: 1, want: "⚪ Excluded by filters: #12, #14\n", wantStderr: started + "🔴 Error: " + broken},
+		{
+			name: "stdout of a run that stops early", args: []string{"execute"}, reads: 1, failing: true,
+			want: "⚪ Excluded by filters: #12, #14\n", wantStderr: started + resume + "🔴 Error: run stopped at PR #10\n" + broken,
+		},
+		{name: "both streams", args: []string{"-v", "execute"}, reads: 1, sameStderr: true, want: started},
+		{
+			name: "both streams, after the warnings before a run", args: []string{"--ecosystem", "npm-and-yarn,github-actions,foo,bar", "execute"}, reads: 1, sameStderr: true,
+			want: "⚠️ Warning: --ecosystem \"foo\" matches no open Dependabot PRs (ecosystems found: github-actions, npm-and-yarn)\n",
+		},
+		{
+			name: "stdout, before what changed since the plan file", args: []string{"execute", "--plan", changedPlan},
+			want: "", wantStderr: started + "🔴 Error: " + broken,
+		},
+		{
+			name: "both streams, before the warnings of a run with --edit", args: []string{"--ecosystem", "npm-and-yarn,github-actions,foo", "execute", "--edit"}, sameStderr: true,
+			want: "",
+		},
+		{
+			name: "both streams, after what changed since the plan file", args: []string{"execute", "--plan", changedPlan}, reads: 1, sameStderr: true,
+			want: "⚠️ Not processed (not an open Dependabot PR): #99\n⚠️ Warning: #13 is now [ci], was [patch] when planned\n",
+		},
+		{name: "both streams of a run that stops early", args: []string{"-v", "execute"}, reads: 1, sameStderr: true, failing: true, want: started},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				operator := fakeGitHub(planFileFixture())
+				wantMerges, wantPlans := "[merge #13 merge #10 merge #11]", 0
+				if test.failing {
+					failCI(operator, 10)
+					wantMerges, wantPlans = "[merge #13]", 1
+				}
+				stdout, stderr := &closingPipe{reads: test.reads}, &closingPipe{reads: 100}
+				if test.sameStderr {
+					stderr = stdout
+				}
+				deps := commandDeps{lister: planFileFixture(), operator: operator, resumeDir: t.TempDir(), resumeGOOS: "linux", editor: &fakeEditor{}}
+				cmd := newRootCommand(deps)
+				cmd.SetOut(stdout)
+				cmd.SetErr(stderr)
+				cmd.SetArgs(append([]string{"--repo", "owner/repo"}, test.args...))
+				err := cmd.Execute()
+				if !errors.Is(err, syscall.EPIPE) || errors.Is(err, executor.ErrExecutionFailed) != test.failing {
+					t.Errorf("Execute() error = %v, want the broken pipe, and whether the run failed", err)
+				}
+				reportError(deps.printer(stderr), err)
+
+				if merges := fmt.Sprint(operator.Calls(githubtest.OpMerge)); merges != wantMerges {
+					t.Errorf("merges = %s, want %s", merges, wantMerges)
+				}
+				plans, err := filepath.Glob(filepath.Join(deps.resumeDir, "*"))
+				if err != nil || len(plans) != wantPlans {
+					t.Fatalf("resume plans = %v, %v; want %d", plans, err, wantPlans)
+				}
+				if got := stdout.text.String(); got != test.want {
+					t.Errorf("stdout = %q, want %q", got, test.want)
+				}
+				got := stderr.text.String()
+				for _, path := range plans {
+					got = strings.ReplaceAll(got, path, "{{RESUME}}")
+				}
+				if !test.sameStderr && got != test.wantStderr {
+					t.Errorf("stderr = %q, want %q", got, test.wantStderr)
 				}
 			})
 		})

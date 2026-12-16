@@ -62,7 +62,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 		Use:   "execute",
 		Short: "Process Dependabot PRs in planned order",
 		Args:  cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) (err error) {
 			if execOpts.edit && execOpts.planPath != "" {
 				return errors.New("--edit cannot be combined with --plan; edit the plan file directly, then run execute --plan")
 			}
@@ -82,6 +82,18 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				return err
 			}
 
+			out, stderr := deps.printer(cmd.OutOrStdout()), deps.printer(cmd.ErrOrStderr())
+			if !execOpts.dryRun {
+				// Output that can't be written doesn't stop a run, neither before its first PR nor halfway
+				// through them. What stdout lost is reported when the run ends; what stderr lost is dropped,
+				// as the log does.
+				if deps.survivePipes != nil {
+					deps.survivePipes()
+				}
+				out.lost, stderr.lost = new(error), new(error)
+				defer func() { err = errors.Join(err, *out.lost) }()
+			}
+
 			if execOpts.planPath != "" {
 				if err := rejectFilterFlagsWithPlanFile(cmd); err != nil {
 					return err
@@ -90,7 +102,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repository, true)
+				return runResolvedPlanFile(cmd, deps, opts, execOpts, out, stderr, res, repository, true)
 			}
 
 			criteria, err := execOpts.criteria(cmd, opts)
@@ -99,32 +111,32 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 			}
 
 			if execOpts.edit {
-				res, repository, ok, err := planFromEditor(cmd, deps, opts, target, criteria)
+				res, repository, ok, err := planFromEditor(cmd, deps, opts, out, stderr, target, criteria)
 				if err != nil || !ok {
 					return err
 				}
-				return runResolvedPlanFile(cmd, deps, opts, execOpts, res, repository, false)
+				return runResolvedPlanFile(cmd, deps, opts, execOpts, out, stderr, res, repository, false)
 			}
 
 			prs, repository, err := discover(cmd.Context(), deps, opts, target)
 			if err != nil {
 				return err
 			}
-			if err := warnUnmatchedEcosystems(deps.printer(cmd.ErrOrStderr()), prs, opts); err != nil {
+			if err := warnUnmatchedEcosystems(stderr, prs, opts); err != nil {
 				return err
 			}
 
 			selected := selection.Select(prs, criteria)
 			if len(selected.Plan.Items) > 0 {
-				return runPlan(cmd, deps, opts, execOpts, selected, repository)
+				return runPlan(cmd, deps, opts, execOpts, out, stderr, selected, repository)
 			}
-			if err := writeExcludedAndDeferred(deps.printer(cmd.OutOrStdout()), selected, opts.limit, opts.verbose()); err != nil {
+			if err := writeExcludedAndDeferred(out, selected, opts.limit, opts.verbose()); err != nil {
 				return err
 			}
 			if len(selected.Excluded) > 0 {
-				return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noEligiblePRsMessage)
+				return out.status(status.LeftOut, noEligiblePRsMessage)
 			}
-			return deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noOpenDependabotPRsMessage)
+			return out.status(status.LeftOut, noOpenDependabotPRsMessage)
 		},
 	}
 
@@ -151,8 +163,7 @@ func newExecuteCommand(deps commandDeps, opts *commandOptions) *cobra.Command {
 
 // runResolvedPlanFile reports what changed since a plan file was written, then dry-runs or
 // executes it in file order.
-func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, res planfile.Resolution, repository repo.Repository, reportUnlisted bool) error {
-	out := deps.printer(cmd.OutOrStdout())
+func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, out, stderr printer, res planfile.Resolution, repository repo.Repository, reportUnlisted bool) error {
 	if err := writePlanFileNotices(out, res, reportUnlisted); err != nil {
 		return err
 	}
@@ -164,14 +175,15 @@ func runResolvedPlanFile(cmd *cobra.Command, deps commandDeps, opts *commandOpti
 		return out.status(status.LeftOut, noOpenPickedPRsMessage)
 	}
 
-	return runPlan(cmd, deps, opts, execOpts, selection.Result{Plan: res.Plan}, repository)
+	return runPlan(cmd, deps, opts, execOpts, out, stderr, selection.Result{Plan: res.Plan}, repository)
 }
 
 // runPlan dry-runs or executes the plan in selected against target, and says which PRs selected
 // left out of it. A zero target, which discovery could not name, is resolved through gh only once
-// there is a plan to run.
-func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, selected selection.Result, target repo.Repository) error {
-	out, plan := deps.printer(cmd.OutOrStdout()), selected.Plan
+// there is a plan to run. Unless it is a dry run, out and stderr have to take the errors of their
+// writes, and the caller reports what out lost.
+func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpts *executeOptions, out, stderr printer, selected selection.Result, target repo.Repository) error {
+	plan := selected.Plan
 	if execOpts.dryRun {
 		if err := writeExcludedAndDeferred(out, selected, opts.limit, opts.verbose()); err != nil {
 			return err
@@ -180,22 +192,18 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 		if err := writeDryRun(out, plan, opts.verbose() && !execOpts.usesPlanFile()); err != nil {
 			return err
 		}
-		_, _, err := prepareMerge(cmd, deps, opts, execOpts, plan, target)
+		_, _, err := prepareMerge(cmd, deps, stderr, opts, execOpts, plan, target)
 		return err
 	}
 
-	method, repository, err := prepareMerge(cmd, deps, opts, execOpts, plan, target)
+	method, repository, err := prepareMerge(cmd, deps, stderr, opts, execOpts, plan, target)
 	if err != nil {
 		return err
 	}
 	if opts.verbose() {
-		if err := writeOrder(out, plan); err != nil {
-			return err
-		}
+		_ = writeOrder(out, plan)
 	}
-	if err := writeExcludedAndDeferred(out, selected, opts.limit, opts.verbose()); err != nil {
-		return err
-	}
+	_ = writeExcludedAndDeferred(out, selected, opts.limit, opts.verbose())
 
 	cfg := executor.Config{
 		MergeMethod:                method.Method,
@@ -219,7 +227,7 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 		verbosity:  progress.FromCount(opts.verbosity),
 		showTiming: execOpts.showTiming,
 		stdout:     out.above(tracker),
-		stderr:     deps.printer(cmd.ErrOrStderr()).above(tracker),
+		stderr:     stderr.above(tracker),
 	}
 	log := progress.NewLogger(report.stderr.w, report.verbosity)
 
@@ -227,16 +235,16 @@ func runPlan(cmd *cobra.Command, deps commandDeps, opts *commandOptions, execOpt
 
 	report.Stop()
 	setAside, notAttempted := result.Remaining(plan)
-	writeErr := writeSummary(out, result, notAttempted)
-	if report.err != nil {
-		writeErr = report.err
-	}
-	if writeErr != nil {
-		return errors.Join(err, writeErr)
-	}
+	_ = writeSummary(out, result, notAttempted)
 	if err != nil && len(setAside)+len(notAttempted) > 0 && deps.resumeDir != "" {
-		if resumeErr := writeResumePlan(cmd, deps, setAside, notAttempted, repository); resumeErr != nil {
+		hint, resumeErr := writeResumePlan(cmd, deps, setAside, notAttempted, repository)
+		if resumeErr != nil {
 			return errors.Join(err, resumeErr)
+		}
+		_ = out.status(status.PlanWritten, "%s", hint)
+		if *out.lost != nil {
+			// Nothing but the hint says where the resume plan is, and stdout may not have it.
+			_ = stderr.status(status.PlanWritten, "%s", hint)
 		}
 	}
 	return err

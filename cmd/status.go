@@ -14,6 +14,9 @@ type printer struct {
 	w io.Writer
 	// colored reports whether status lines are in color.
 	colored bool
+	// lost, when set, takes the first error of a write, and the printer returns none: what it prints
+	// is no reason to stop.
+	lost *error
 }
 
 // printer returns the printer for stream, one of the command's output streams.
@@ -23,7 +26,14 @@ func (deps commandDeps) printer(stream io.Writer) printer {
 
 // line prints text on a line of its own.
 func (p printer) line(text string) error {
-	return printLine(p.w, text)
+	err := printLine(p.w, text)
+	if p.lost == nil {
+		return err
+	}
+	if *p.lost == nil {
+		*p.lost = err
+	}
+	return nil
 }
 
 // status prints the text that format and args make as a status line.

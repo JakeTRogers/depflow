@@ -12,16 +12,13 @@ import (
 )
 
 // runReport prints what a run has to say while it works, above the progress bar that its Tracker
-// draws. It is the executor.Progress of the run. Like the log, it drops a step or a warning that it
-// can't write, which is no reason to fail the run.
+// draws. It is the executor.Progress of the run. What it can't write, its printers keep track of.
 type runReport struct {
 	progress.Tracker
 	verbosity  progress.Verbosity
 	showTiming bool
 	stdout     printer
 	stderr     printer
-	// err is the first error from writing a result, which is no reason to stop the run.
-	err error
 }
 
 // Step prints a step in the processing of PR number with -v. The debug log has a record of it.
@@ -41,9 +38,7 @@ func (r *runReport) Warn(warning string) {
 // Finished prints the result of a PR.
 func (r *runReport) Finished(result executor.PRResult) {
 	marker, text := describeResult(result, r.showTiming)
-	if err := r.stdout.status(marker, "%s", text); err != nil && r.err == nil {
-		r.err = err
-	}
+	_ = r.stdout.status(marker, "%s", text)
 }
 
 // describeResult returns the result line of a PR, and its marker.

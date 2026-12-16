@@ -68,6 +68,8 @@ In a terminal, each of these lines also has a color, which you can [turn off](RE
 
 The results, the excluded PRs, the summary and the command to continue go to stdout, so `depflow execute > run.txt` keeps them all. It also keeps what depflow says about a plan that has [changed since it was written](planning.md#when-you-run-a-plan-file), warnings included. The first line, all other warnings, errors and the [live progress](#progress-and-logs) go to stderr.
 
+A run merges its PRs even when nothing reads its output any more, as with `depflow execute | head -1`. When it's done, it reports on stderr that it couldn't write to stdout, and exits with an error code. If it also [stopped early](#continue-where-it-stopped), the command to continue goes to stderr too.
+
 ## When a PR fails
 
 depflow stops at the first failure and exits with an error code. PRs that were already merged stay merged. With `--skip-failed`, it sets aside a PR that fails for a reason of its own and goes on with the next:

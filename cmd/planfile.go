@@ -132,21 +132,21 @@ func parsePlanFilePath(path string) (file planfile.File, err error) {
 // infers when target is zero, to a temporary plan file, lets the user edit it, and resolves the
 // result against the repository discovery found the PRs in. ok is false when there was nothing to
 // edit and a message was printed.
-func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, target repo.Repository, criteria selection.Criteria) (res planfile.Resolution, repository repo.Repository, ok bool, err error) {
+func planFromEditor(cmd *cobra.Command, deps commandDeps, opts *commandOptions, out, stderr printer, target repo.Repository, criteria selection.Criteria) (res planfile.Resolution, repository repo.Repository, ok bool, err error) {
 	prs, discovered, err := discover(cmd.Context(), deps, opts, target)
 	if err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
-	if err := warnUnmatchedEcosystems(deps.printer(cmd.ErrOrStderr()), prs, opts); err != nil {
+	if err := warnUnmatchedEcosystems(stderr, prs, opts); err != nil {
 		return planfile.Resolution{}, repo.Repository{}, false, err
 	}
 	if len(prs) == 0 {
-		return planfile.Resolution{}, repo.Repository{}, false, deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noOpenDependabotPRsMessage)
+		return planfile.Resolution{}, repo.Repository{}, false, out.status(status.LeftOut, noOpenDependabotPRsMessage)
 	}
 
 	selected := selection.Select(prs, criteria)
 	if selected.Empty() {
-		return planfile.Resolution{}, repo.Repository{}, false, deps.printStatus(cmd.OutOrStdout(), status.LeftOut, noEligiblePRsMessage)
+		return planfile.Resolution{}, repo.Repository{}, false, out.status(status.LeftOut, noEligiblePRsMessage)
 	}
 
 	if deps.editor == nil {

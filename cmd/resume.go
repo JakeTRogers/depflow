@@ -13,7 +13,6 @@ import (
 	"github.com/JakeTRogers/depflow/v3/internal/planfile"
 	"github.com/JakeTRogers/depflow/v3/internal/planner"
 	"github.com/JakeTRogers/depflow/v3/internal/repo"
-	"github.com/JakeTRogers/depflow/v3/internal/status"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -43,16 +42,16 @@ var resumeExecuteFlags = []string{
 }
 
 // writeResumePlan saves the PRs a stopped run left, set-aside PRs first and then those not
-// attempted, as a plan file and prints how to continue from it.
-func writeResumePlan(cmd *cobra.Command, deps commandDeps, setAside, notAttempted []planner.PlannedPR, repository repo.Repository) error {
+// attempted, as a plan file and returns the hint that says how to continue from it.
+func writeResumePlan(cmd *cobra.Command, deps commandDeps, setAside, notAttempted []planner.PlannedPR, repository repo.Repository) (string, error) {
 	resume := slices.Concat(setAside, notAttempted)
 	file, err := os.CreateTemp(deps.resumeDir, "depflow-resume-*.txt")
 	if err != nil {
-		return fmt.Errorf("creating resume plan: %w", err)
+		return "", fmt.Errorf("creating resume plan: %w", err)
 	}
 	writeErr := planfile.Write(file, repository.String(), time.Now(), resume, nil)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
-		return fmt.Errorf("saving resume plan %s: %w", file.Name(), err)
+		return "", fmt.Errorf("saving resume plan %s: %w", file.Name(), err)
 	}
 
 	hint := resumeHint(cmd, file.Name(), cmp.Or(deps.resumeGOOS, runtime.GOOS))
@@ -62,10 +61,7 @@ func writeResumePlan(cmd *cobra.Command, deps commandDeps, setAside, notAttempte
 	case len(setAside) > 1:
 		hint += fmt.Sprintf("\n   %s are listed first. To leave one out, change its line to skip.", formatPRNumbers(plannedNumbers(setAside)))
 	}
-	if err := deps.printStatus(cmd.OutOrStdout(), status.PlanWritten, "%s", hint); err != nil {
-		return fmt.Errorf("writing resume hint: %w", err)
-	}
-	return nil
+	return hint, nil
 }
 
 func resumeHint(cmd *cobra.Command, path, goos string) string {

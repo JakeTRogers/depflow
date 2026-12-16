@@ -36,6 +36,9 @@ type commandDeps struct {
 	// isTerminal reports whether an output stream is a terminal that can show color; nil means that
 	// none is.
 	isTerminal func(io.Writer) bool
+	// survivePipes makes a write to a closed stdout or stderr fail, where it would otherwise end the
+	// process; nil leaves that as it is.
+	survivePipes func()
 }
 
 type commandOptions struct {
@@ -65,14 +68,22 @@ func defaultDeps() commandDeps {
 	client := githubcli.NewLazyClient()
 
 	return commandDeps{
-		lister:     client,
-		operator:   client,
-		resolver:   client,
-		editor:     newTerminalEditor(),
-		resumeDir:  os.TempDir(),
-		getenv:     os.Getenv,
-		isTerminal: status.IsTerminal,
+		lister:       client,
+		operator:     client,
+		resolver:     client,
+		editor:       newTerminalEditor(),
+		resumeDir:    os.TempDir(),
+		getenv:       os.Getenv,
+		isTerminal:   status.IsTerminal,
+		survivePipes: survivePipes,
 	}
+}
+
+// survivePipes makes a write to a closed stdout or stderr fail, where SIGPIPE would otherwise end
+// the process, until it exits. It receives the signal rather than ignoring it, since gh would
+// inherit an ignored signal, but not a received one.
+func survivePipes() {
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 }
 
 func newRootCommand(deps commandDeps) *cobra.Command {
