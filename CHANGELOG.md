@@ -1,3 +1,11 @@
+## v3.3.1 (2027-01-01)
+
+### Fix
+
+- **deps**: bump github.com/vbauerster/mpb/v8 from 8.16.3 to 8.17.0 (#81)
+- **deps**: bump github.com/go-viper/mapstructure/v2 from 2.5.0 to 2.6.0 (#82)
+- **deps**: bump github.com/vbauerster/cupwriter from 0.0.5 to 0.0.6 (#79)
+
 ## v3.3.0 (2026-12-15)
 
 ### Feature
